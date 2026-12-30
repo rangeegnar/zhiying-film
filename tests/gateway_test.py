@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 import http.client
+import io
 import json
 import socket
 from unittest.mock import patch
@@ -12,6 +13,19 @@ import gateway
 
 
 class TransportTest(unittest.TestCase):
+    def test_rejections_preserve_only_known_categories(self):
+        fallback = 'Cloud service rejected request'
+        def reason(body, status=400):
+            with gateway.urllib.error.HTTPError('https://chat.ecnu.edu.cn', status,
+                    'private', {}, io.BytesIO(body)) as error:
+                return gateway.rejection_reason(error)
+        data = b'{"error":{"code":"context_length_exceeded","message":"private"}}'
+        self.assertEqual(reason(data), fallback+' (context_length_exceeded)')
+        self.assertEqual(reason(data,429),fallback)
+        for body in (b'{"error":{"code":"private"}}',b'<html>private',b'null',
+                     data.replace(b'private',b'x'*9000), b'{"error":{"code":[]}}'):
+            self.assertEqual(reason(body),fallback)
+
     def request(self, origin='https://chat.ecnu.edu.cn'):
         return gateway.urllib.request.Request(origin+'/open/api/v1/models')
 

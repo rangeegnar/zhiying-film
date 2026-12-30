@@ -33,6 +33,23 @@ def allowed(profile, route, model):
 class NoForward(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*a,**kw):return None
 
+def rejection_reason(error):
+    """Return only known categories, never service messages or request data."""
+    fallback = 'Cloud service rejected request'
+    if error.code != 400:
+        return fallback
+    try:
+        data = json.loads(error.read(8193))
+        code = data['error']['code']
+        if code in ('context_length_exceeded', 'invalid_request_error',
+                    'unsupported_parameter', 'unsupported_value',
+                    'invalid_image', 'invalid_image_format', 'invalid_tool_calls',
+                    'invalid_parameter', 'model_not_found'):
+            return fallback + ' (' + code + ')'
+    except (ValueError, KeyError, TypeError, OSError, RecursionError, http.client.HTTPException):
+        pass
+    return fallback
+
 def open_ecnu(request, timeout):
     """Use direct TLS by default. Only opt into the managed Cloud proxy."""
     if request.type != 'https' or request.host != 'chat.ecnu.edu.cn':
@@ -91,7 +108,8 @@ class API(http.server.BaseHTTPRequestHandler):
               'Content-Type':'application/json','Accept':self.headers.get('Accept','application/json'),'Authorization':'Bearer '+key})
             stream=open_ecnu(request,timeout=240 if body else 8)
         except urllib.error.HTTPError as e:
-            return self.send_error(e.code if e.code>=400 else 502,'Cloud service rejected request')
+            with e:
+                return self.send_error(e.code if e.code>=400 else 502,rejection_reason(e))
         except Exception:return self.send_error(502)
         with stream:
             self.send_response(200)
