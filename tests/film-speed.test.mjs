@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {voiceTiming,slotReport} from '../plugins/film-v1.2/dsh-film-engine/timing.js'
+import {voiceTiming,slotReport,draftTracks} from '../plugins/film-v1.2/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
 import {filmTextChoice} from '../plugins/film-v1.3/dsh-film-command/saved.js'
 
@@ -81,4 +81,12 @@ test('overall spare time does not conceal a single slot overrun or mutate inputs
     [{id:'a',reason:'overrun',overMs:10,measuredMs:1010,startMs:0,endMs:1000}])
   assert.deepEqual(slotReport(input.slice(1),windows).slotCheck.notMeasuredThisCall,['a'])
   assert.deepEqual(slotReport(input,undefined),{})
+})
+test('draft distinguishes a restarted turn from blocked speech without altering shots',()=>{
+  const tracks=Object.create(null)
+  assert.throws(()=>draftTracks({voice:'enabled'}),/openmontage_voice.*缓存/)
+  assert.throws(()=>draftTracks({voice:'enabled',tracks}),/不自动重试/)
+  tracks.a={file:'audio.mp3',seconds:1}
+  assert.equal(draftTracks({voice:'enabled',tracks}),tracks)
+  assert.equal(draftTracks({voice:'',tracks}),null)
 })
