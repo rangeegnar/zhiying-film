@@ -1,0 +1,62 @@
+- id: ui-settings-general
+  name: "@deepseek-ai/dsh-client-ui-settings-general"
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+- insert:
+    - id: film-engine-v12
+      name: /home/film/.dsh/local-plugins/film-v1.2/dsh-film-engine/index.js
+    - id: film-command-v13
+      name: /home/film/.dsh/local-plugins/film-v1.3/dsh-film-command/index.js
+    - id: film-studio-v13
+      name: /home/film/.dsh/local-plugins/film-v1.3/dsh-film-studio/index.js
+    - id: film-guard
+      name: /home/film/.dsh/local-plugins/dsh-film-guard/index.js
+- id: agent-default-model
+  config:
+    provider: chatecnu
+    model: ecnu-plus
+- id: llm-pi-ai
+  config:
+    providers:
+      chatecnu:
+        displayName: ChatECNU
+        apiKeyEnv: CHATECNU_API_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:18783/v1
+        compat:
+          supportsDeveloperRole: false
+          thinkingFormat: deepseek
+        models:
+          - id: ecnu-plus
+            name: ecnu-plus
+            contextWindow: 512000
+            input: [text, image]
+            reasoningEfforts:
+              off: null
+              low: low
+              high: high
+              xhigh: xhigh
+          - id: ecnu-max
+            name: ecnu-max
+- id: film-command-v13
+  config:
+    speechModels:
+      - provider: chatecnu
+        model: ecnu-tts
+        voices:
+          - {id: xiayu, name: 夏雨}
+          - {id: liwa, name: 丽娃}
+          - {id: male_warm, name: 温润男声}
+          - {id: male_steady, name: 稳重学长}
+          - {id: male_news, name: "男声·新闻"}
+          - {id: male_philosophy, name: "男声·哲理"}
+          - {id: yunze, name: 云泽大叔}
+          - {id: female_sweet, name: 甜美女声}
+          - {id: female_literary, name: "女声·文艺"}
+          - {id: female_news, name: "女声·新闻"}
+          - {id: sichuan, name: 四川话}
+          - {id: tianjin, name: 天津话}
+          - {id: shaanxi, name: 陕西话}
+          - {id: japanese, name: 日语}
+          - {id: lindaiyu, name: 林黛玉}
+          - {id: labixiaoxin, name: 蜡笔小新}

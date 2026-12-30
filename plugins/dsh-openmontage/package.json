@@ -1,0 +1,12 @@
+{
+  "name":"dsh-openmontage",
+  "version":"0.1.0",
+  "private":true,
+  "description":"OpenMontage · 论文与动态科普视频工作流（mon5 本地版）",
+  "type":"module",
+  "main":"./index.js",
+  "exports":{".":"./index.js","./client":"./client.js","./package.json":"./package.json"},
+  "engines":{"dsh":"0.4.0-rc.1"},
+  "peerDependencies":{"@deepseek-ai/dsh-tools":"0.4.0-rc.1","@deepseek-ai/cordis":"~4.3.0"},
+  "dsh":{"client":{"platform":"web","inject":["@deepseek-ai/dsh-client-ui-conversation"]}}
+}

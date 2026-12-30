@@ -1,0 +1,5 @@
+- id: session-title-llm
+  disabled: true
+- insert:
+    - id: zhiying-desktop
+      name: /opt/zhiying/desktop.mjs
