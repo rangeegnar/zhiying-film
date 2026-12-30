@@ -410,6 +410,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
             const stage=cp?.stage||call.stage
             if(cp?.status==='awaiting_human')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:'产物已保存，等待确认后继续。'})
             else if(cp?.status==='completed')update(job,{awaiting:'',notice:''})
+            else if(cp?.status==='revision_required')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:'已保存修订，旧检查点不再匹配。需要复审。'})
             else if(cp?.reason&&cp?.written===false)update(job,{notice:'产物已保存，阶段检查未通过。'})
             else if(data?.draft&&data?.saved===false)update(job,{notice:'暂存为草稿，等待模型修正。'})
             dirty=true

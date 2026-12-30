@@ -17,6 +17,21 @@ if ROOT:
 
 
 class PacketSize(unittest.TestCase):
+    def test_revisions_cannot_reuse_an_old_approval(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)
+            (p/'artifacts').mkdir()
+            f=p/'artifacts/script.json'
+            record={'status':'completed','artifacts':{'script':{'v':1}}}
+            f.write_text('{"v":1}')
+            self.assertIsNone(stagekit.revision_notice(p,'script',record))
+            f.write_text('{"v":2}')
+            result=stagekit.revision_notice(p,'script',record)
+            self.assertFalse(result['written'])
+            self.assertEqual(result['status'],'revision_required')
+            self.assertEqual(record['artifacts']['script']['v'],1)
+            self.assertEqual(json.loads(f.read_text()),{'v':2})
+
     def test_slot_metadata_excludes_dialogue_and_preserves_source(self):
         with tempfile.TemporaryDirectory() as t:
             p = Path(t)

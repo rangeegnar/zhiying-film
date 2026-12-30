@@ -152,6 +152,10 @@ def prepare(args):
         report['next_action']='用 read 一轮并行读取 agent_guide、pipeline_manifest 及必读技能文件。first_stage 已含当前导演要求与约束，不重复请求。'
         if not created:
             report['scriptWindows']=stagekit.script_windows(p)
+            issues=stagekit.stale_reviews(p)
+            if issues:
+                report['revision_required']=issues
+                report['next_action']=issues[0]['action']
         stagekit.fit_packet(report.get('first_stage'),report)
     return report
 

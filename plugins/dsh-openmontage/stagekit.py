@@ -224,6 +224,33 @@ def completed_packet(root, project, args):
     return result
 
 
+def revision_notice(project, stage, checkpoint):
+    """Only compare the two exact snapshots also required by the draft gate."""
+    if stage not in ('script','scene_plan') or not checkpoint:
+        return None
+    if checkpoint.get('status') not in ('completed','awaiting_human'):
+        return None
+    from film_artifacts import read
+    raw=read(project/'artifacts'/(stage+'.json'))
+    if raw and json.loads(raw)==checkpoint['artifacts'].get(stage):
+        return None
+    return dict(stage=stage, written=False, existing=True, status='revision_required',
+                reason=stage+' 工作稿与检查点不一致，旧审批不覆盖该修订。',
+                action='请按原生修订流程复审当前版本并更新对应检查点，不重复提交全文，不删除旧版。')
+
+
+def stale_reviews(project):
+    from film_artifacts import checked
+    from lib.checkpoint import read_checkpoint
+    result=[]
+    for k in ('script','scene_plan'):
+        if checked(project/('checkpoint_'+k+'.json')).is_file():
+            issue=revision_notice(project,k,read_checkpoint(project.parent,project.name,k))
+            if issue:
+                result.append(issue)
+    return result
+
+
 def script_windows(project):
     """Match the centisecond grid used by the renderer; do not return prose."""
     from film_artifacts import read
@@ -247,6 +274,11 @@ def persist(root, project, args, patch):
     result = save(project,args,patch)
     if result.get('saved') and args.get('artifact')=='script':
         result['scriptWindows']=script_windows(project)
+    if result.get('saved') and args.get('artifact') in ('script','scene_plan'):
+        for issue in stale_reviews(project):
+            if issue['stage']==args['artifact']:
+                result.update(checkpoint=issue,action=issue['action'])
+                return result
     if not result.get('saved') or not args.get('review'):
         return result
     stage = next((k for k,v in CANONICAL_STAGE_ARTIFACTS.items() if v==args['artifact']), None)
@@ -288,10 +320,16 @@ def checkpoint(project, args):
         path = checked(project / ('checkpoint_' + name + '.json'))
         if path.exists() and name == stage:
             old = read_checkpoint(project.parent, project.name, stage)
-            return dict(written=False, existing=True, status=old['status'],
+            issue=revision_notice(project,name,old)
+            if issue:
+                return issue
+            return dict(written=False, existing=True, stage=name, status=old['status'],
                         action='已存在原生记录，不重复写入。审批或修订须遵守原生流程。')
         if path.exists():
             prior = read_checkpoint(project.parent, project.name, name)
+            issue=revision_notice(project,name,prior)
+            if issue:
+                return issue
             manual |= prior.get('checkpoint_policy') == 'manual_all'
             if prior.get('human_approval_required') and not prior.get('human_approved'):
                 raise ValueError('请先完成上游人工确认：' + name)
