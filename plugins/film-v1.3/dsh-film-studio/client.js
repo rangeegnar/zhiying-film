@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   // Do not infer intent from chat text. Only bind to an existing task in this
   // session, and only for film work. Ordinary read-only questions stay idle.
   function filmTarget(d,args,history){
-    if(/^openmontage_(prepare|voice|render|review)$/.test(d.name)){
+    if(/^openmontage_(prepare|voice|draft|render|review)$/.test(d.name)){
       const job=history.get(args.project)
       if(d.name==='openmontage_review'&&job?.status!=='running')return
       return job
@@ -369,17 +369,17 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         if(e.type==='step/start'&&turnProject===job.id)update(job,{modelSince:t})
         if(job.modelSince&&['assistant/message','step/end','tool/call','turn/end'].includes(e.type))update(job,{modelSince:0})
         if(e.type==='tool/call'){
-          const label={openmontage_checkpoint:'记录阶段检查点',openmontage_preview:'检查编排并抽帧',openmontage_assemble:'编排镜头',openmontage_save:'校验并保存产物',openmontage_patch:'局部修正产物',openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
+          const label={openmontage_draft:'生成动态初稿',openmontage_checkpoint:'记录阶段检查点',openmontage_preview:'检查编排并抽帧',openmontage_assemble:'编排镜头',openmontage_save:'校验并保存产物',openmontage_patch:'局部修正产物',openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
           const activity=[{name:typeof label==='string'?label:'调用工具',id:d.callId,start:t},...job.activity].slice(0,20)
           update(job,{activity})
           if(d.name==='present'&&Array.isArray(args.files)){
             const name=args.files.map(f=>outputName(job.id,f?.path)).find(Boolean)
             if(name)calls.set(d.callId,{op:'present',id:job.id,name})
           }
-          if(!/^openmontage_(?:prepare|render|review|voice)$/.test(d.name))continue
+          if(!/^openmontage_(?:prepare|draft|render|review|voice)$/.test(d.name))continue
           const op=d.name.slice(12)
           calls.set(d.callId,{op,id:job.id,name:outputName(job.id,args.mp4)})
-          if(op==='render'){
+          if(op==='draft'||op==='render'){
             const {render,review,present,...steps}=job.steps
             update(job,{output:'',checked:false,checkedFor:'',issues:[],steps})
           }
@@ -397,12 +397,12 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           update(job,{tool:'',notice:m.isError?'工具执行未通过，等待后续处理。':data.blocked?'部分配音未完成。':''})
           if(!m.isError){
             const name=outputName(job.id,data?.file)||call.name
-            if(name&&(call.op==='render'||call.op==='present')){
+            if(name&&(call.op==='draft'||call.op==='render'||call.op==='present')){
               if(job.checkedFor!==name)update(job,{checked:false,checkedFor:'',issues:[]})
               update(job,{output:name,notice:''})
             }
             if(call.op==='prepare')update(job,{pages:Number(data.paper?.pages)||job.pages})
-            if(['render','review'].includes(call.op)){
+            if(['draft','render','review'].includes(call.op)){
               if(name&&(!job.output||job.output===name)){
                 update(job,{checkedFor:name,checked:data.technical_pass===true,issues:Array.isArray(data.issues)?data.issues.slice(0,8).map(v=>str(v,100)):[]})
               }
@@ -437,7 +437,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         if(type==='command/run'&&d.name==='film'){
           page.push({type:'event',event:{seq,time,type,data:{name:'film',commandId:d.commandId}}})
         }else if(type==='tool/call'){
-          if(!/^(openmontage_(stage|prepare|render|review|voice)|present|bash|write|edit)$/.test(d.name))continue
+          if(!/^(openmontage_(stage|prepare|draft|render|review|voice)|present|bash|write|edit)$/.test(d.name))continue
           const a=toolArgs(d)||{}
           const args={project:a.project,mp4:a.mp4}
           if(d.name==='present'&&Array.isArray(a.files))args.files=a.files.map(f=>({path:f?.path}))
@@ -1108,8 +1108,8 @@ function filmTextChoice(value,preference){
       h(StateDot,{state:a.failed?'error':a.end?'done':live?'ongoing':'idle',size:12}),
       h('span',null,a.name),h('span',{style:style.note},clock((a.start-s.start)/1000)+' · '+(a.end?((a.end-a.start)/1000).toFixed(1)+' s':live?'进行中 '+clock(Math.max(0,now-a.start)/1000):'已停止'))))):null
     const currentVersion=currentMovie(s)
-    const task=s.tool==='render'?(currentVersion?'正在检查视频':'正在渲染'):({prepare:'正在准备项目',review:'正在检查视频',voice:'正在合成配音'})[s.tool]
-    const label=s.reading&&!live?'正在读取项目…':s.broken&&!live?'项目暂时不可用':live?(task||current?.name||modelWait||(s.revision?'修改中':'制作中')):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':currentVersion?'已导出':'本轮结束，尚未出片'
+    const task=s.tool==='draft'?'正在生成动态初稿':s.tool==='render'?(currentVersion?'正在检查视频':'正在渲染'):({prepare:'正在准备项目',review:'正在检查视频',voice:'正在合成配音'})[s.tool]
+    const label=s.reading&&!live?'正在读取项目…':s.broken&&!live?'项目暂时不可用':live?(task||current?.name||modelWait||(s.revision?'修改中':'制作中')):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':currentVersion?(currentVersion.name.startsWith('rough-v')?'初稿已导出':'已导出'):'本轮结束，尚未出片'
     const info=s.detail?.split(' · ')||[]
     return h('section',{'aria-label':'视频制作看板',style:{...style.content,boxSizing:'border-box',width:'100%',height:'100%',overflow:'auto',padding:'16px 20px 30px'}},
       h('div',{style:{...style.grid,gap:18}},
@@ -1133,6 +1133,7 @@ function filmTextChoice(value,preference){
           s.broken&&!live?note('无法读取原项目目录，请确认文件仍在，然后刷新。'):null,
           !s.reading&&!s.broken&&!live&&!item&&s.output?note('未找到可播放的成片，请刷新成片库。'):null,
           h(MovieVersions,{feed,state:s,item}),
+          item?.name.startsWith('rough-v')?note(live?'动态初稿已可播放，精修期间仍可查看。':'动态初稿 · 未完成终审'):null,
           item&&s.items[0]!==item?note('新版已就绪，当前播放保持不变。'):null,
           item?h(Asset,{feed,key:item.key,item}):null,
           h('div',{style:style.grid},h('strong',{style:{fontWeight:500}},'制作过程'),h(Steps,{key:s.id+':'+s.start,feed,state:s}),log?h(Step,{title:'工具记录',status:live&&current?'ongoing':'idle',detail:lastActivity?.name,body:log}):null),

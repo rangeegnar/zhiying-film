@@ -329,6 +329,20 @@ def preserve(args,p,v,kind='cut',*,temporary=False):
     return result
 
 
+def draft(args,p):
+    import film_draft
+    sections,scenes=film_draft.approved(p)
+    tmp=local(p/'renders'/('draft-'+uuid.uuid4().hex+'.mp4'),BASE)
+    try:
+        film_draft.produce(p,sections,scenes,args,BIN/'ffmpeg',run,tmp)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    return dict(source=rel(p/'artifacts/rough'/(tmp.stem+'.json')),
+                next_step='初稿可播放。核对抽帧后继续完整制作；不可用预演代替成片。',
+                **preserve(args,p,tmp,'rough',temporary=True))
+
+
 def render(args,p,v):
     src=composition(p)
     index=local(src/'index.html',BASE)
@@ -362,6 +376,7 @@ def main(op,args):
             return stagekit.stage_info(ROOT, stagekit.manifest_for(p), args.get('stage'),
                                        args.get('artifact'), args.get('guide') is True)
         if op=='voice':return voice(args,p)
+        if op=='draft':return draft(args,p)
         if op=='preview':return preview(args,p)
         v=media(args,p)
         if op=='review':

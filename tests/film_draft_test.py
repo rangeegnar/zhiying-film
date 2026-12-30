@@ -1,0 +1,75 @@
+"""Isolated storyboard and voice-fit checks; no cloud calls or project writes."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/dsh-openmontage'))
+import film_draft as draft
+
+
+def design():
+    sections=[dict(id='speech', text='怎么会听到两次？', start_seconds=0, end_seconds=5)]
+    scenes=[dict(id='one',start_seconds=0,end_seconds=5)]
+    layers=[dict(color='#39F301',move=[0,25,260,25],use='marker')]
+    args=dict(duration=5,format='1920×1080',needsAudio=False,
+              symbols={'marker':'M0 0 L10 10 0 20 Z'},
+              shots=[dict(id='one',exact=True,background='#001122',layers=layers)])
+    return sections, scenes, args
+
+
+class Draft(unittest.TestCase):
+    def test_all_sizes_and_plain_text(self):
+        sections,scenes,a=design()
+        for size in draft.SIZES:
+            a['format']=size
+            a['shots'][0]['layers'].append(dict(label=r'{\move(1,2,3,4)}', color='#ffffff',move=[10]*4))
+            text,audio=draft.instructions(sections,scenes,a)
+            self.assertNotIn(r'{\move(1,2,3,4)}',text)
+            self.assertIn('怎么会听到两次',text)
+            self.assertIn('0:00:05.00',text)
+            self.assertIn(r'\move(0,25,260,25)',text)
+            self.assertFalse(audio)
+
+    def test_fit_preserves_relative_motion(self):
+        sections,scenes,a=design()
+        a['shots'][0].pop('exact')
+        art,_=draft.instructions(sections,scenes,a)
+        self.assertNotIn(r'\move(0,25,260,25)',art)
+        self.assertIn('0:00:05.00',art)
+
+    def test_reject_incomplete_or_static_scenes(self):
+        sections,scenes,a=design()
+        invalid=(dict(scenes=[dict(id='one',start_seconds=0,end_seconds=4.5)]),
+                 dict(scenes=[dict(id='one',start_seconds=0.1,end_seconds=5)]),
+                 dict(sections=[]),dict(shots=[]),dict(symbols={}))
+        for bad in invalid:
+            with self.assertRaises(ValueError):
+                draft.instructions(bad.get('sections',sections),bad.get('scenes',scenes),dict(a,**bad))
+        a['shots'][0]['layers'][0]['move']=[1,1,1,1]
+        with self.assertRaises(ValueError):
+            draft.instructions(sections,scenes,a)
+
+    def test_path_limits_and_inert_captions(self):
+        self.assertEqual(draft.path_data('M0 0 L 3 6,7 2 Z'),'m 0 0 l 3 6 7 2')
+        for path in ['<script>', 'M0 0 L100000 0 6 7','m 3 1 L5 0',r'M0 0 {\p0}']:
+            with self.assertRaises(ValueError):
+                draft.path_data(path)
+        parts=list(draft.captions('测试时序，避免字幕越界。'*4,100,900,16))
+        self.assertEqual((parts[0][0],parts[-1][1]),(100,900))
+        self.assertTrue(all(x[1]==y[0] for x,y in zip(parts,parts[1:])))
+
+    def test_voice_must_match_and_fit(self):
+        sections,scenes,args=design()
+        args.update(needsAudio=True)
+        for cue in [None,dict(text='different',seconds=2),dict(text=sections[0]['text'],seconds=5.01)]:
+            args['tracks']={'speech':cue}
+            with self.assertRaises(ValueError):
+                draft.instructions(sections,scenes,args)
+        args['tracks']['speech']=dict(text=sections[0]['text'],seconds=3.2,file='verified.mp3')
+        text,audio=draft.instructions(sections,scenes,args)
+        self.assertEqual(audio,[(0,'verified.mp3')])
+        self.assertIn('0:00:03.20,Subs',text)
+
+
+if __name__=='__main__':
+    unittest.main()

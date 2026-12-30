@@ -45,6 +45,21 @@ const defs = [
     project,stage:{type:'string',required:true},review:{type:'string',required:true,description:'本阶段实际审查摘要'},manual:{type:'boolean',description:'逐项人工确认时设为 true'},
     cost_snapshot:{type:'object',properties:{},additionalProperties:true,description:'只用真实 CostTracker.cost_snapshot()，未知则不传'}
   }],
+  ['openmontage_draft','分镜审批通过后立即一次提交全部简图，先做完整 V1 动态预演，保留配音与字幕。读取获批脚本、分镜和已合成的音轨，不重写正文。本工具不是最终合成或终审。',{
+    project,symbols:{type:'object',properties:{},additionalProperties:true,description:'共享图形字典，例如 {"a":"M0 0 L180 80 0 160 Z"}。重复图形仅写一次。'},
+    shots:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
+      id:{type:'string',required:true,description:'对应 scene_plan 的镜头 id，每镜一项'},
+      background:{type:'string',required:true,description:'#RRGGBB 背景色'},
+      exact:{type:'boolean',description:'默认小图形整组自适应安全区；保持绝对构图或特写时指定 true'},
+      layers:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
+        color:{type:'string',required:true,description:'#RRGGBB'},
+        move:{type:'array',required:true,items:{type:'integer'},description:'[起点x,起点y,终点x,终点y] 左上角像素，每镜至少一个不同于背景的图形有运动'},
+        use:{type:'string',description:'引用 symbols 的图形名，与 path、label 三选一'},
+        path:{type:'string',description:'填充图形，局部坐标 SVG 绝对命令 M L C Z'},
+        label:{type:'string',description:'画面短标注，不重复字幕'},size:{type:'integer',description:'标注字号 18–220'}
+      }}}
+    }}}
+  }],
   ['openmontage_preview','编排完成后合并运行 HyperFrames lint、validate 和关键时间点抽帧。返回项目内的拼图和原图路径；修改后只复查受影响镜头及相邻转场。预览不能代替成片审核。',{
     project,duration,times:{type:'array',required:true,items:{type:'number'},description:'1–24 个时间点，单位秒，需覆盖动作与转场'}
   }],
@@ -62,7 +77,7 @@ function run(op,args,signal) {
     function kill(sig){if(child.pid)try{process.kill(-child.pid,sig)}catch{}}
     function stop(){kill('SIGTERM');forced=setTimeout(()=>kill('SIGKILL'),1500);forced.unref()}
     function cancel(){cancelled=true;stop()}
-    const timer=setTimeout(()=>{timeout=true;stop()},op==='render'?840000:op==='preview'?300000:180000)
+    const timer=setTimeout(()=>{timeout=true;stop()},['render','draft'].includes(op)?840000:op==='preview'?300000:180000)
     signal?.addEventListener('abort',cancel,{once:true})
     child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8')
     child.stdout.on('data',s=>{out+=s;if(out.length>262144)stop()})
@@ -86,7 +101,7 @@ function run(op,args,signal) {
 export function apply(ctx) {
   for(const [name,description,parameters] of defs) {
     ctx.tools.register(defineTool({
-      name,description,parameters,timeoutMs:name==='openmontage_render'?870000:name==='openmontage_preview'?310000:190000,
+      name,description,parameters,timeoutMs:['openmontage_render','openmontage_draft'].includes(name)?870000:name==='openmontage_preview'?310000:190000,
       output:{schema:{type:'json'},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},
       execute:(args,exec)=>run(name.slice('openmontage_'.length),args,exec.signal)
     }))
