@@ -5,7 +5,7 @@
 ```powershell
 git clone https://github.com/rangeegnar/zhiying-film.git
 cd zhiying-film
-node --test tests/models.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## 1. 完整桌面需要的外部输入
@@ -48,10 +48,13 @@ $HOME/.local/share/
 
 ## 2. 装配与测试（WSL Ubuntu）
 
+本机网关使用系统 Python 的 PyYAML 按请求读取生效的模型设置。请确认 `python3 -I -c "import yaml"` 可用（Ubuntu 包名 `python3-yaml`）。
+
 ```bash
 export MONTAGE="$HOME/film-deps/OpenMontage"  # 改为已备好依赖的路径
 export DSH_RUNNER="$HOME/film-deps/harness"
 bash tools/runtime.sh
+python3 -I -B tests/gateway_test.py
 python3 -I -B host/start.py --test --prepare
 python3 -I -B tools/smoke.py
 python3 -I -B tools/engine-test.py
@@ -86,11 +89,11 @@ pwsh -NoProfile -File tools/electron.ps1
 
 ```powershell
 npm ci --prefix tools/vendor --ignore-scripts
-pwsh -NoProfile -File tools/build.ps1 -Label local011
-$setup = (Resolve-Path .\dist\ZhiYing-0.1.1-win-x64-Setup.exe).Path
+pwsh -NoProfile -File tools/build.ps1 -Label local012
+$setup = (Resolve-Path .\dist\ZhiYing-0.1.2-win-x64-Setup.exe).Path
 (Start-Process -FilePath $setup -ArgumentList '--test' -WindowStyle Hidden -Wait -PassThru).ExitCode
 ```
 
-返回 0 表示安装器已在 `dist/install-check` 的独立目录完成校验，不会替换桌面快捷方式。正式安装需手动运行自建的未签名安装包。安装目录为 `%LOCALAPPDATA%\Programs\ZhiYingFilm\0.1.1`，快捷方式为「知映 Film」。
+返回 0 表示安装器已在 `dist/install-check` 的独立目录完成校验，不会替换桌面快捷方式。正式安装需手动运行自建的未签名安装包。安装目录为 `%LOCALAPPDATA%\Programs\ZhiYingFilm\0.1.2`，快捷方式为「知映 Film」。
 
 还原时先退出程序，备份项目与配置，移走上述版本目录以及指向它的桌面和开始菜单快捷方式即可。不要删除原 DSH 安装、其他知映版本或 WSL 用户数据。分发前请阅读 [第三方说明](THIRD_PARTY_NOTICES.md)。

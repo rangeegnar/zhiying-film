@@ -10,7 +10,7 @@ Copy-Item cache/electron/* -Destination $root -Recurse
 Rename-Item "$root\electron.exe" ZhiYing.exe
 Remove-Item -LiteralPath "$root\resources\default_app.asar"
 $bin="$root\ZhiYing.exe"
-& tools/vendor/node_modules/rcedit/bin/rcedit-x64.exe $bin --set-version-string ProductName 知映 --set-version-string FileDescription 知映 --set-version-string CompanyName 知映 --set-version-string InternalName ZhiYing --set-version-string OriginalFilename ZhiYing.exe --set-product-version 0.1.1.0 --set-file-version 0.1.1.0
+& tools/vendor/node_modules/rcedit/bin/rcedit-x64.exe $bin --set-version-string ProductName 知映 --set-version-string FileDescription 知映 --set-version-string CompanyName 知映 --set-version-string InternalName ZhiYing --set-version-string OriginalFilename ZhiYing.exe --set-product-version 0.1.2.0 --set-file-version 0.1.2.0
 if ($LASTEXITCODE) {throw "resource editor $LASTEXITCODE"}
 Copy-Item app,host -Destination "$root\resources" -Recurse
 mkdir "$root\resources\build" |Out-Null
@@ -38,7 +38,7 @@ try{
     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arc,$f.FullName,$p,$method)|Out-Null
   }
 }finally{$arc.Dispose();$stream.Dispose()}
-$exe="$base\dist\ZhiYing-0.1.1-win-x64-Setup.exe"
+$exe="$base\dist\ZhiYing-0.1.2-win-x64-Setup.exe"
 if(Test-Path $exe){throw 'Save previous installer first'}
 $out=[IO.File]::Open($exe,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
 try{

@@ -34,13 +34,12 @@ function parse(raw){
   let routeParts=[]
   if(voice!=='无配音'){
     try{routeParts=voice.split('/').map(decodeURIComponent)}catch{return}
-    if(routeParts.length===2)routeParts.unshift('chatecnu')
-    if(routeParts.length!==3||routeParts.some(x=>!x||x.length>160||/[\x00-\x1f\x7f]/.test(x)||x.includes(' · ')))return
+    if(![2,3].includes(routeParts.length)||routeParts.some(x=>!x||x.length>160||/[\x00-\x1f\x7f]/.test(x)||x.includes(' · ')))return
   }
   if(!/^[1-9]\d{0,2}s$/.test(s)||Number(s.slice(0,-1))>300||Number(s.slice(0,-1))<5||
     !Object.hasOwn(ratios,ratio)||!themes.includes(theme)||!colors.includes(color)||
     !['自动推理','跟随会话'].includes(think))return
-  return {route,text:v?text.slice(v[0].length).trim():text,seconds:parseInt(s,10),ratio,theme,color,routeParts,voice:routeParts[2]||'',think}
+  return {route,text:v?text.slice(v[0].length).trim():text,seconds:parseInt(s,10),ratio,theme,color,routeParts,voice:routeParts.at(-1)||'',think}
 }
 export function apply(ctx,config){
   ctx.effect(()=>ctx.settings.configure({auto:false},ctx.fiber))
@@ -58,13 +57,22 @@ export function apply(ctx,config){
       try{
         const saved=config.speechModels.get()
         if(opts.voice){
-          try{if(!validSpeech(saved))throw Error();opts.speech=speechRoute(ctx,saved,...opts.routeParts)}
+          try{
+            if(!validSpeech(saved))throw Error()
+            if(opts.routeParts.length===2){
+              const rows=saved.filter(s=>s.model===opts.routeParts[0])
+              if(rows.length!==1)throw Error()
+              opts.routeParts.unshift(rows[0].provider)
+            }
+            opts.speech=await speechRoute(ctx,saved,...opts.routeParts)
+          }
           catch{return error('语音模型或音色不在已保存的设置中，请重新选择。')}
         }
         const prior=agent.model.current()
         if(!prior)return error('请使用 DSH 模型选择器先选择文本模型。')
         const choice=opts.route||prior
-        if(!forText(choice.provider,choice.model,saved)||!await ctx.llm.isModelInCatalog(choice.provider,choice.model))
+        const selected=(await ctx.llm.listModels(choice.provider)).find(m=>m.id===choice.model)
+        if(!selected||!forText(choice.provider,choice.model,saved,selected.name)||!await ctx.llm.isModelInCatalog(choice.provider,choice.model))
           return error('所选文本模型已不在 DSH 设置中，请重新选择。')
         const different=prior.provider!==choice.provider||prior.model!==choice.model
         const info=await ctx.llm.resolveModelInfo(choice.provider,choice.model,signal)

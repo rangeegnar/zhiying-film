@@ -10,9 +10,9 @@ using System.Threading.Tasks;
 using System.Linq;
 [assembly: AssemblyTitle("知映 安装程序")]
 [assembly: AssemblyProduct("知映")]
-[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.1.2.0")]
 internal static class Setup {
-    const string Version="0.1.1";
+    const string Version="0.1.2";
     static readonly string Self=Assembly.GetExecutingAssembly().Location;
     static string Product,Desktop,Menu;
     static string Hex(byte[] d){return BitConverter.ToString(d).Replace("-","").ToLowerInvariant();}
@@ -21,7 +21,8 @@ internal static class Setup {
         dynamic o=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic l=o.CreateShortcut(file);
 
-        if(File.Exists(file)&&!String.Equals((string)l.TargetPath,exe,StringComparison.OrdinalIgnoreCase))throw new IOException("同名快捷方式已存在，请先改名："+file);
+        string previous=Path.Combine(Product,"0.1.1","ZhiYing.exe");
+        if(File.Exists(file)&&!String.Equals((string)l.TargetPath,exe,StringComparison.OrdinalIgnoreCase)&&!String.Equals((string)l.TargetPath,previous,StringComparison.OrdinalIgnoreCase))throw new IOException("同名快捷方式已存在，请先改名："+file);
         l.TargetPath=exe;l.Description="知映";
         l.WorkingDirectory=Path.GetDirectoryName(exe);l.IconLocation=exe+",0";l.Save();
     }

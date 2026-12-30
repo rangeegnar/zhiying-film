@@ -1,4 +1,5 @@
 import {isIP} from 'node:net'
+import {cleanId,isSpeech} from './saved.js'
 import {credentialKey,isCredentialKeySegment,credentialRef,resolveCredentialRef} from '/opt/run/node_modules/@deepseek-ai/dsh-credentials/lib/index.js'
 
 // Provider addresses and credential references only come from the active DSH profile.
@@ -61,9 +62,14 @@ async function body(r,cap){
 }
 // The settings snapshot is the only source of models and voices. Validate again
 // at dispatch; only the actual MP3 synthesis may contact the selected endpoint.
-export function speechRoute(ctx,saved,provider,model,voice){
+export async function speechRoute(ctx,saved,provider,model,voice){
   const entry=saved.find(s=>s.provider===provider&&s.model===model)
-  const item=entry?.voices?.find(v=>v.id===voice)
+  let item=entry?.voices?.find(v=>v.id===voice)
+  if(!entry&&cleanId(voice)){
+    // Native TTS rows need not have a duplicate entry in Film settings.
+    const row=(await ctx.llm.listModels(provider)).find(m=>m.id===model)
+    if(row&&isSpeech(row.id,row.name))item={id:voice,name:voice}
+  }
   if(!item)throw Error('not configured')
   const p=providers(ctx).find(x=>x.id===provider)
   if(!p)throw Error('unavailable provider')

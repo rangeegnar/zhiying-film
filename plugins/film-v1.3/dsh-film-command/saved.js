@@ -12,7 +12,53 @@ export function validSpeech(list){
   return s.voices.every(v=>v&&cleanId(v.id)&&cleanId(v.name))&&new Set(s.voices.map(v=>v.id)).size===s.voices.length
  })
 }
-export function forText(p,m,speech){
- if(speech.some(x=>x.provider===p&&x.model===m))return false
- return !/(?:^|[-_/.:\s])(?:tts|asr|text.to.speech|speech.synthesis|embedding[s]?|embed|re-?rank(?:er)?|whisper|gpt-image|ecnu-image|ecnu-music|dall-e)(?:$|[-_/.:\s])/i.test(m)
+// DSH's general model schema has no TTS output modality. Explicit speech
+// settings win; use model ID / display name only to classify untagged rows.
+export function isSpeech(id,name=''){
+ const match=s=>/(?:^|[-_/.:\s])(?:tts\d*|text[-_. ]?to[-_. ]?speech|speech(?:[-_. ]?synthesis)?|voice[-_. ]?synthesis)(?:$|[-_/.:\s])|语音合成|文字转语音/i.test(s)
+ return match(id)||match(name)
+}
+export function forText(p,m,speech,name=''){
+ if(speech.some(x=>x.provider===p&&x.model===m)||isSpeech(m,name))return false
+ return !/(?:^|[-_/.:\s])(?:asr|stt|embedding[s]?|embed|re-?rank(?:er)?|whisper|image|music|dall-e)(?:$|[-_/.:\s])/i.test(m)
+}
+export function joinModels(groups,profiles,saved){
+ const available=new Map(groups.map(g=>[g.id,g]))
+ const voices=new Map(),texts=[]
+ const ids=new Set([...available.keys(),...Object.keys(profiles)])
+ for(const row of saved){
+  if(ids.has(row.provider)&&validSpeech([row]))voices.set(routeKey(row.provider,row.model),row)
+ }
+ for(const provider of ids){
+  const g=available.get(provider)
+  const config=Object.hasOwn(profiles,provider)?profiles[provider]:null
+  const providerName=config?.displayName||g?.name||provider
+  const native=new Map((g?.models||[]).map(m=>[m.id,m]))
+  // A saved explicit list replaces the provider defaults. Do not resurrect
+  // deleted entries from the previous session catalog while it reloads.
+  const models=config?.models?.length?config.models:[...native.values()]
+  for(const m of models){
+   if(!cleanId(m?.id))continue
+   const model=m.id,name=m.name||native.get(model)?.name||model
+   const key=routeKey(provider,model)
+   const row={provider,providerName,model,name}
+   if(voices.has(key)||isSpeech(model,name)){
+    voices.set(key,{...row,voices:voices.get(key)?.voices||[]})
+   }else if(forText(provider,model,[],name)){
+    texts.push({...row,disabled:!native.has(model)})
+   }
+  }
+ }
+ return {texts,speech:[...voices.values()]}
+}
+export function resolveSpeech(models,value){
+ if(value==='无配音')return {valid:true}
+ let parts
+ try{parts=value.split('/').map(decodeURIComponent)}catch{return {valid:false}}
+ if(parts.length!==3&&parts.length!==2)return {valid:false}
+ const [provider,model,id]=parts.length===3?parts:[null,...parts]
+ const matches=models.filter(s=>s.model===model&&(provider===null||s.provider===provider))
+ const active=matches.length===1?matches[0]:null
+ const voice=active?.voices.find(v=>v.id===id)
+ return {active,voice,id,valid:!!active&&cleanId(id)&&(!active.voices.length||!!voice)}
 }
