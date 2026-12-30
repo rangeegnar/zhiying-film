@@ -32,6 +32,23 @@ def allowed(profile, route, model):
 
 class NoForward(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*a,**kw):return None
+
+def open_ecnu(request, timeout):
+    """Use direct TLS by default. Only opt into the managed Cloud proxy."""
+    if request.type != 'https' or request.host != 'chat.ecnu.edu.cn':
+        raise ValueError('Unexpected ChatECNU origin')
+    mode = os.environ.get('FILM_ECNU_TRANSPORT', 'direct')
+    if mode == 'codex-cloud':
+        if os.environ.get('HTTPS_PROXY') != 'http://proxy:8080':
+            raise ValueError('Managed Cloud proxy unavailable')
+        # Explicit CONNECT to the fixed destination, independent of NO_PROXY.
+        request.add_unredirected_header('Host', request.host)
+        request.set_proxy('proxy:8080', 'http')
+    elif mode != 'direct':
+        raise ValueError('Unknown ChatECNU transport')
+    opener = urllib.request.build_opener(NoForward(), urllib.request.ProxyHandler({}))
+    return opener.open(request, timeout=timeout)
+
 def loadkey():
     # Only consult explicit ZhiYing Film credentials; never read a workspace .env.
     if os.environ.get('CHATECNU_API_KEY'): return os.environ['CHATECNU_API_KEY']
@@ -72,7 +89,7 @@ class API(http.server.BaseHTTPRequestHandler):
             if not key:return self.send_error(401,'ChatECNU account unavailable')
             request=urllib.request.Request('https://chat.ecnu.edu.cn/open/api'+self.path,data=body,headers={
               'Content-Type':'application/json','Accept':self.headers.get('Accept','application/json'),'Authorization':'Bearer '+key})
-            stream=urllib.request.build_opener(NoForward(),urllib.request.ProxyHandler({})).open(request,timeout=240 if body else 8)
+            stream=open_ecnu(request,timeout=240 if body else 8)
         except urllib.error.HTTPError as e:
             return self.send_error(e.code if e.code>=400 else 502,'Cloud service rejected request')
         except Exception:return self.send_error(502)

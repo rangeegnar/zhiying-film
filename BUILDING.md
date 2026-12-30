@@ -97,3 +97,5 @@ $setup = (Resolve-Path .\dist\DSH-0.1.5-win-x64-Setup.exe).Path
 返回 0 表示安装器已在 `dist/install-check` 的独立目录完成校验，不会替换桌面快捷方式。构建脚本从本地前端清单读取图标，不下载或提交图标素材。正式安装需手动运行自建的未签名安装包。安装目录为 `%LOCALAPPDATA%\Programs\ZhiYingFilm\0.1.5`，快捷方式为「DSH」。安装器不会覆盖指向其他程序的同名快捷方式。
 
 还原时先退出程序，备份项目与配置，移走上述版本目录以及指向它的桌面和开始菜单快捷方式即可。不要删除原 DSH 安装、其他知映版本或 WSL 用户数据。分发前请阅读 [第三方说明](THIRD_PARTY_NOTICES.md)。
+
+外层 Host 默认直连。仅在 Codex Cloud 中明确接受平台代理可读取请求内容后，可设置 FILM_ECNU_TRANSPORT=codex-cloud。仅接受平台提供的 HTTPS_PROXY=http://proxy:8080，固定连接 chat.ecnu.edu.cn，保留 TLS 校验并拒绝重定向。不要把密钥写入启动命令或日志。
