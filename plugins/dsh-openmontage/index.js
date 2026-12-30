@@ -20,6 +20,15 @@ const defs = [
   ['openmontage_stage','按阶段取技能全文、验收标准和指定产物的紧凑 JSON Schema。无需反复查找文件。',{
     project,stage:{type:'string',required:true},guide:{type:'boolean'},artifact:{type:'string'}
   }],
+  ['openmontage_save','按原生 schema 一次校验所有字段并原子保存产物，失败仅留草稿。首次不填 revision；改已有文件传当前 revision。不能代签。',{
+    project,artifact:{type:'string',required:true},data:{type:'object',properties:{},additionalProperties:true,required:true},revision:{type:'string'}
+  }],
+  ['openmontage_patch','仅传改动项，自动重新校验保存。每项用 issue 编号批改同一类错误或用具体 JSON Pointer path 修改单个字段。',{
+    project,artifact:{type:'string',required:true},revision:{type:'string',required:true},
+    changes:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
+      issue:{type:'integer'},path:{type:'string'},value:{type:'json',required:true}
+    }}}
+  }],
   ['openmontage_voice','脚本确认后一次传入待配音的全部段落，调用已授权的 ecnu-tts，自动复用成功音频、验证时长。仅在用户要求配音时使用。返回 blocked 时不要 sleep、绕过限额或循环重试。',{
     project,voice:{type:'string',enum:['xiayu','liwa']},segments:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
       id:{type:'string',required:true},text:{type:'string',required:true},retake:{type:'boolean',description:'主动要求重录时才用 true'}
@@ -68,5 +77,5 @@ export function apply(ctx) {
       execute:(args,exec)=>run(name.slice('openmontage_'.length),args,exec.signal)
     }))
   }
-  console.info('[openmontage] loaded v0.1.0 · 4 tools registered')
+  console.info('[openmontage] tools registered:',defs.length)
 }

@@ -1,0 +1,170 @@
+"""Revision-checked JSON editing. The caller owns the project lock."""
+from collections import defaultdict
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import tempfile
+
+LIMIT = 2 * 1024 * 1024
+
+
+def checked(path):
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError('路径包含符号链接')
+    return path
+
+
+def read(path):
+    if not checked(path).exists():
+        return None
+    if not path.is_file() or path.stat().st_size > LIMIT:
+        raise ValueError('文件过大或类型错误')
+    return path.read_bytes()
+
+
+def digest(data):
+    return sha256(data).hexdigest() if data is not None else None
+
+
+def write(path, data):
+    if len(data) > LIMIT:
+        raise ValueError('文件过大')
+    checked(path).parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            tmp.replace(checked(path))
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def encode(data):
+    return (json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + '\n').encode()
+
+
+def pointer(parts):
+    return ''.join('/' + str(k).replace('~', '~0').replace('/', '~1') for k in parts)
+
+
+def problems(schema, data):
+    """Only group equal scalar enum errors at equivalent array positions.
+    A group ID never denotes correct values, nor a wildcard write.
+    """
+    from jsonschema.validators import validator_for
+    groups = defaultdict(list)
+    for e in validator_for(schema)(schema).iter_errors(data):
+        route = list(e.absolute_path)
+        rule = e.validator
+        actual = e.instance
+        if rule == 'enum' and isinstance(actual, str) and len(actual) <= 80:
+            pattern = pointer('*' if isinstance(k, int) else k for k in route)
+            key = (pattern, rule, actual, json.dumps(e.validator_value))
+        else:
+            key = (pointer(route), rule, None, e.message[:180])
+        groups[key].append(route)
+        if len(groups) > 32:
+            break
+    issues, targets = [], {}
+    for i, ((path, rule, old, hint), routes) in enumerate(groups.items(), 1):
+        if i > 32:
+            break
+        if old is not None:
+            issues.append(dict(issue=i, path=path, count=len(routes), current=old, allowed=json.loads(hint)))
+            targets[i] = routes
+        else:
+            issues.append(dict(path=path, rule=rule, message=hint))
+    return issues, targets
+
+
+def assign(doc, path, value):
+    if not isinstance(path, str) or not path.startswith('/') or re.search(r'~(?![01])', path):
+        raise ValueError('需要 JSON Pointer，不能替换根')
+    keys = [k.replace('~1', '/').replace('~0', '~') for k in path[1:].split('/')]
+    node = doc
+    for index, key in enumerate(keys):
+        if isinstance(node, list) and re.fullmatch(r'0|[1-9][0-9]*', key):
+            key = int(key)
+            if key >= len(node):
+                raise ValueError('数组下标越界')
+        elif not isinstance(node, dict):
+            raise ValueError('路径不指向可编辑字段')
+        if index == len(keys) - 1:
+            node[key] = value
+        else:
+            if isinstance(node, dict) and key not in node:
+                raise ValueError('父路径不存在')
+            node = node[key]
+
+
+def edit(doc, schema, changes):
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 128:
+        raise ValueError('每次修正 1 到 128 项')
+    _, targets = problems(schema, doc)
+    edits = {}
+    for change in changes:
+        if not isinstance(change, dict):
+            raise ValueError('每项须为对象')
+        if set(change) == {'path', 'value'}:
+            paths = [change['path']]
+        elif (set(change) == {'issue', 'value'} and type(change['issue']) is int
+              and change['issue'] in targets):
+            paths = [pointer(keys) for keys in targets[change['issue']]]
+        else:
+            raise ValueError('用 path 或本版本的枚举 issue 指定目标，另需 value')
+        for path in paths:
+            if not isinstance(path, str) or path in edits:
+                raise ValueError('目标错误或重复')
+            edits[path] = change['value']
+    for path, value in edits.items():
+        if any(path[:m.start()] in edits for m in re.finditer('/', path)):
+            raise ValueError('不能同时改父对象和子字段')
+        assign(doc, path, value)
+
+
+def save(project, args, patch=False):
+    from schemas.artifacts import ARTIFACT_NAMES, load_schema, validate_artifact
+    name = args.get('artifact')
+    if name not in ARTIFACT_NAMES:
+        raise ValueError('未知产物类型')
+    dest = project / 'artifacts' / (name + '.json')
+    draft = project / '.film-drafts' / (name + '.json')
+    published = read(dest)
+    base = digest(published)
+    pending = read(draft)
+    candidate = json.loads(pending) if pending is not None else None
+    current = candidate is not None and candidate.get('base') == base
+    revision = digest(pending) if current else base
+    if args.get('revision') != revision:
+        return dict(saved=False, conflict=True, revision=revision, draft=current,
+                    action='版本不同。先核对项目内当前文件或 .film-drafts 草稿，不盲目覆盖。')
+    schema = load_schema(name)
+    if patch:
+        if revision is None:
+            raise ValueError('无可修正的版本')
+        doc = candidate['data'] if current else json.loads(published)
+        edit(doc, schema, args['changes'])
+    else:
+        doc = args['data']
+    if not isinstance(doc, dict):
+        raise ValueError('产物须为 JSON 对象')
+    if (doc.get('human_approved') or
+            (name == 'proposal_packet' and isinstance(doc.get('approval'), dict)
+             and doc['approval'].get('status') not in (None, 'pending'))):
+        raise ValueError('本工具不能签署审批；用原生审批流程')
+    if name == 'proposal_packet' and published is not None:
+        if json.loads(published).get('approval', {}).get('status') != 'pending':
+            raise ValueError('已有审批记录，须先走原生修订流程')
+    issues, _ = problems(schema, doc)
+    if issues:
+        data = encode(dict(base=base, data=doc))
+        write(draft, data)
+        return dict(saved=False, draft=True, revision=digest(data), issues=issues,
+                    action='用 openmontage_patch 修复。issue 只批改所示同值错误；单处用具体 path。')
+    validate_artifact(name, doc)
+    data = encode(doc)
+    write(dest, data)
+    checked(draft).unlink(missing_ok=True)
+    return dict(saved=True, revision=digest(data), artifact=name, validated=True)

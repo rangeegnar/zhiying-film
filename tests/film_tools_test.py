@@ -62,5 +62,53 @@ class Stage(unittest.TestCase):
             stagekit.stage_info(Path(ROOT), m, '../', 'script')
 
 
+class JsonPatch(unittest.TestCase):
+    def test_pointer_is_not_a_path_or_a_wildcard(self):
+        from film_artifacts import assign
+        obj = {'a/b': [{'~': 2}]}
+        assign(obj, '/a~1b/0/~0', 3)
+        self.assertEqual(obj, {'a/b': [{'~': 3}]})
+        for path in ('../file', '/a~1b/*', '/a~1b/-1', '/a~1b/00', '/missing/a', '/~2'):
+            with self.assertRaises(ValueError):
+                assign(obj, path, None)
+
+    @unittest.skipUnless(ROOT, 'requires local OpenMontage')
+    def test_draft_repair_no_approval_and_conflicts(self):
+        from film_artifacts import save
+        doc = dict(version='1.0', title='test', total_duration_seconds=3, sections=[
+            dict(id=str(i), text='line', start_seconds=i, end_seconds=i+1, delivery_cues={'pace':pace})
+            for i, pace in enumerate(('bad', 'fast', 'bad'))])
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            def submit(**args):
+                return save(p, dict(artifact='script', **args), 'changes' in args)
+            dest = p/'artifacts/script.json'
+            result = submit(data=doc)
+            self.assertTrue(result['draft'])
+            self.assertFalse(dest.exists())
+            self.assertEqual(result['issues'][0]['count'], 2)
+            fix = [dict(issue=1, value='slow')]
+            ok = submit(revision=result['revision'], changes=fix)
+            self.assertTrue(ok['validated'])
+            self.assertEqual([s['delivery_cues']['pace'] for s in json.loads(dest.read_bytes())['sections']],
+                             ['slow', 'fast', 'slow'])
+            self.assertTrue(submit(revision=result['revision'], changes=fix)['conflict'])
+            old = dest.read_bytes()
+            bad = submit(revision=ok['revision'], changes=[dict(path='/title', value=5)])
+            self.assertFalse(bad['saved'])
+            self.assertEqual(dest.read_bytes(), old)
+            dest.write_text('{}')
+            self.assertTrue(submit(revision=bad['revision'], changes=fix)['conflict'])
+            with self.assertRaises(ValueError):
+                save(p, dict(artifact='proposal_packet', data={'approval':{'status':'approved'}}))
+            with self.assertRaises(ValueError):
+                save(p, dict(artifact='../script', data={}))
+            dest.unlink()
+            dest.symlink_to(p/'outside')
+            with self.assertRaises(ValueError):
+                submit(data=doc)
+            self.assertFalse((p/'outside').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

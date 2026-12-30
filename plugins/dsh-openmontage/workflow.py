@@ -266,6 +266,9 @@ def main(op,args):
     p=pidpath(args.get('project'))
     require(local(p/'.dsh-openmontage',BASE).is_file(),'请先在新目录调用 openmontage_prepare')
     with locked(p):
+        if op in ('save','patch'):
+            from film_artifacts import save
+            return save(p, args, patch=op=='patch')
         if op=='stage':
             return stagekit.stage_info(ROOT, stagekit.manifest_for(p), args.get('stage'),
                                        args.get('artifact'), args.get('guide') is True)
