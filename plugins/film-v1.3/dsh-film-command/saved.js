@@ -87,3 +87,15 @@ export function effortPlan(reasoning,mode,current){
   label:selected?.label||(valid?'模型未提供推理等级':'请重新选择推理等级'),
   display:levels.get(effective)?.label||'模型默认'}
 }
+// A Film-only preference. An explicit route always wins, including 'session'.
+// Do not substitute a different provider when the preferred model disappears.
+export function filmTextChoice(value,preference){
+ const route=value||preference
+ if(!route||route==='session')return null
+ if(typeof route!=='string')throw Error('Invalid Film model')
+ const parts=route.split('/')
+ if(parts.length!==2||parts.some(x=>!x||x.length>768))throw Error('Invalid Film model')
+ const [provider,model]=parts.map(decodeURIComponent)
+ if(!cleanId(provider)||!cleanId(model))throw Error('Invalid Film model')
+ return {provider,model}
+}

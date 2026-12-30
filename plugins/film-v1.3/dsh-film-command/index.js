@@ -1,9 +1,9 @@
 import {speechRoute} from './providers.js'
 import z from '/opt/run/node_modules/@deepseek-ai/schemastery/lib/index.mjs'
-import {forText,validSpeech,effortPlan} from './saved.js'
+import {forText,validSpeech,effortPlan,filmTextChoice} from './saved.js'
 const voice=z.object({id:z.string().required(),name:z.string().required()})
 const speech=z.object({provider:z.string().required(),model:z.string().required(),voices:z.array(voice).required()})
-export const Config=z.object({speechModels:z.array(speech).default([]).volatile()})
+export const Config=z.object({preferredText:z.string().default('').volatile(),speechModels:z.array(speech).default([]).volatile()})
 import {createUserMessage} from '/opt/run/node_modules/@deepseek-ai/dsh-llm/lib/index.js'
 import {randomBytes} from 'node:crypto'
 export const name='film-command'
@@ -14,22 +14,14 @@ const styles=['自动选择','minimalist-diagram','flat-motion-graphics','clean-
 const colors=['自动配色','浅色','深色','暖色','冷色','高对比']
 const ratios={'16:9':'1920×1080','9:16':'1080×1920','1:1':'1920×1920'}
 const error=text=>({kind:'error',text})
-function parse(raw){
+function parse(raw,preference){
   let text=raw.trim()
   const v=text.match(/^【视频：([^】\n]+)】/u)
   if(text.startsWith('【视频：')&&!v)return
   const values=(v?v[1]:'60s · 16:9 · 自动主题 · 自动配色 · 无配音 · 自动推理').split(' · ')
   if(values.length!==6&&values.length!==7)return
   let route
-  if(values.length===7){
-    const key=values[6].split('/')
-    if(key.length!==2||key.some(x=>!x||x.length>768))return
-    try{
-      const [provider,model]=key.map(decodeURIComponent)
-      if([provider,model].some(x=>/[\x00-\x1f\x7f]/.test(x)||x.includes(' · ')))return
-      route={provider,model}
-    }catch{return}
-  }
+  try{route=filmTextChoice(values[6],preference)}catch{return}
   const [s,ratio,theme,color,voice,think]=values
   let routeParts=[]
   if(voice!=='无配音'){
@@ -47,7 +39,7 @@ export function apply(ctx,config){
     name:'film',description:'制作视频 · 可附论文、图片和文档，在右侧查看进度',
     definitionId:'dsh-film-command/film',input:{hint:'描述要制作的视频，或附上素材',attachments:true},
     async handler({agent,rawInput,attachments,signal}){
-      const opts=parse(rawInput)
+      const opts=parse(rawInput,config.preferredText.get())
       if(!opts)return error('视频参数无效，请重新选择。')
       if(!opts.text&&!attachments.length)return error('请填写制作要求或添加附件，再发送 /film。')
       if(agent.session.header.cwd!=='/home/film/mon5')return error('请在 mon5 工作区使用 /film。')

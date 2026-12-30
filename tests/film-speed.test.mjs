@@ -1,0 +1,30 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {profile} from '../tools/film-trace.mjs'
+import {filmTextChoice} from '../plugins/film-v1.3/dsh-film-command/saved.js'
+
+test('Film preference, explicit choice and native session stay independent',()=>{
+  assert.deepEqual(filmTextChoice(null,'demo/my%2Fplus'),{provider:'demo',model:'my/plus'})
+  assert.equal(filmTextChoice('session','a/b'),null)
+  assert.equal(filmTextChoice('',''),null)
+  assert.equal(filmTextChoice('two/m','one/m').provider,'two')
+  for(const v of ['one/','a/%FF','a/b/c','a/%00'])assert.throws(()=>filmTextChoice(v))
+})
+test('trace measures waits, finds errors even with exit 0 and never prints inputs',()=>{
+  const rows=[]
+  const push=(type,time,data)=>rows.push({type,time,data})
+  push('turn/start',1)
+  push('command/done',3,{text:'视频制作 · film-0123456789ab ｜ secret'})
+  push('step/start',5)
+  push('assistant/message',55,{usage:{totalTokens:100}})
+  push('tool/call',60,{callId:'x',name:'bash',arguments:'secret'})
+  push('tool/call',65,{callId:'y',name:'other'})
+  push('tool/result',70,{message:{toolCallId:'x',content:[{type:'text',text:'jsonschema.exceptions.ValidationError: secret'}]}})
+  push('tool/result',72,{message:{toolCallId:'y'}})
+  push('step/start',80)
+  const [t]=profile(rows,300)
+  assert.equal(t.validation,1);assert.equal(t.modelMs,50);assert.equal(t.toolMs,12)
+  assert.equal(t.pending.ms,220);assert(!JSON.stringify(t).includes('secret'))
+  push('turn/end',310)
+  assert(!profile(rows)[0].pending)
+})

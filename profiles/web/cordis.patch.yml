@@ -45,6 +45,7 @@
               max: max
 - id: film-command-v13
   config:
+    preferredText: chatecnu/ecnu-plus
     speechModels:
       - provider: chatecnu
         model: ecnu-tts

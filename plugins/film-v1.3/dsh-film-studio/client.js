@@ -785,6 +785,18 @@ function effortPlan(reasoning,mode,current){
   label:selected?.label||(valid?'模型未提供推理等级':'请重新选择推理等级'),
   display:levels.get(effective)?.label||'模型默认'}
 }
+// A Film-only preference. An explicit route always wins, including 'session'.
+// Do not substitute a different provider when the preferred model disappears.
+function filmTextChoice(value,preference){
+ const route=value||preference
+ if(!route||route==='session')return null
+ if(typeof route!=='string')throw Error('Invalid Film model')
+ const parts=route.split('/')
+ if(parts.length!==2||parts.some(x=>!x||x.length>768))throw Error('Invalid Film model')
+ const [provider,model]=parts.map(decodeURIComponent)
+ if(!cleanId(provider)||!cleanId(model))throw Error('Invalid Film model')
+ return {provider,model}
+}
   const savedModels=view=>view?.namespaces.find(x=>x.ns===speechNs)?.value?.speechModels??[]
   const configured=view=>view?.namespaces.find(x=>x.ns==='llm-pi-ai')?.value?.providers??{}
   function Speech({value,put,children,locked,models,refresh}){
@@ -934,7 +946,9 @@ function effortPlan(reasoning,mode,current){
     const v=read(draft.draft).values
     const current=selection.pending||selection.current
     const activeId=current&&modelKey(current.provider,current.model)
-    const target=v[6]||activeId
+    const preference=view?.namespaces.find(x=>x.ns===speechNs)?.value?.preferredText
+    const route=v[6]||preference
+    const target=!route||route==='session'?activeId:route
     const selected=entries.find(e=>!e.disabled&&e.id===target)
     const effort=effortPlan(selected?.reasoning,v[5],target===activeId?current?.reasoningEffort:undefined)
     const voiceOK=resolveSpeech(models,v[4]).valid
@@ -960,7 +974,7 @@ function effortPlan(reasoning,mode,current){
     }
     function put(i,x){
       const next=read(shell.draftSnapshot.text).values.slice()
-      if(i===6&&!x)next.length=6;else next[i]=x
+      next[i]=i===6&&!x?'session':x
       if(i===6){
         const id=x||activeId
         const model=entries.find(e=>e.id===id&&!e.disabled)
@@ -987,7 +1001,7 @@ function effortPlan(reasoning,mode,current){
               h(Button,{variant:'ghost',size:'sm',title:'从设置刷新模型','aria-label':'从设置刷新模型',
                 disabled:waiting||locked,icon:icon(IconRefreshOutlineRegular),onClick:refresh})),
             h(Speech,{models,value:v[4],put,locked:busy,refresh},
-              h(TextModel,{entries,selection,refresh,locked:busy,value:v[6],onChange:x=>put(6,x)})),
+              h(TextModel,{entries,selection,refresh,locked:busy,value:route==='session'?'':route,onChange:x=>put(6,x)})),
             h(EffortPicker,{key:target,plan:effort,value:v[5],locked:busy,refresh,put})),
           h('div',{style:group},
             caption('画面规格'),
