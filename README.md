@@ -66,3 +66,12 @@ node --test tests/*.test.mjs
 在 WSL 下用 Node 24 执行 `node tools/film-trace.mjs "$SESSION_FILE" --follow`，输入单个本地 JSONL 或 .jsonl.zstd 会话。只输出计时、调用计数、慢轮次和错误统计，不输出正文、路径或参数。模型耗时从 step/start 到 assistant/message，包含排队、网络与推理；没有新事件不等于死锁。去掉 --follow 可看一次快照。原始会话仅应在本机读取。
 
 离线检查：`node --test tests/*.test.mjs`、`python3 -IB tests/gateway_test.py`、`python3 -IB tests/film_tools_test.py`。安装原生依赖后用 `FILM_TEST_ROOT="$OM" "$OM/.venv/bin/python" -IB tests/film_tools_test.py -v` 覆盖真实 schema 和检查点，OM 指 OpenMontage 根目录。
+
+### 渐进版本：初稿、精修与审片
+
+目标是 3–5 分钟可预览，10 分钟内完成精修和审片，并非服务时限。不能为达标跳过审批、删减内容或把初稿标成最终成片。网络、素材复杂度、时长、配音、模型速度和人工等待都会影响总耗时。
+
+1. 新项目 prepare 一次返回引擎指南、原生预检、流程清单和当前阶段约束。主产物保存时可附真实 review，校验成功后同步记录检查点；待审批时停止，不自动签署。
+2. 在原生脚本、分镜等前置阶段审批通过后，用 openmontage_draft 提交按镜头设计的配色、运动路径和标注。数字人声只复用已选云端模型已生成的匹配段落，缺失、超长或文本变化会阻止配音初稿。默认无配音。草图不是最终审片。
+3. HyperFrames 首次编排可传 fromRough（如 rough-v1.mp4），用 look（CSS）、detail1…N（各镜 SVG）、motion（GSAP）补充设计。其余画面、字幕、运动、配音和时序由插件还原为可编辑块；后续只传 revision 和局部改动。保留原有完整自由编排入口，不替换手写工程。
+4. 桌面 Host 与插件需一同更新。Host 在沙箱外独立保存版本，仅开放追加接口，把 film-library 只读挂入工作区；同内容重复提交去重，成片目录快捷键为 Ctrl+Shift+O。保护对象为已归档 MP4，不含项目里的可写素材、源文件和外部工具的临时文件。旧项目启动时保留原件并尝试归档，外部渲染后应立即用 openmontage_review 归档。不同版本可切换、下载，新版不会打断当前预览。

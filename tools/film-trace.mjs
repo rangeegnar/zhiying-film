@@ -23,7 +23,7 @@ export function profile(rows,now=Date.now()){
       call??={start:time,ids:new Set()}
       call.ids.add(d.callId)
       if(d.name==='openmontage_patch')(call.patches??=new Set()).add(d.callId)
-      const name=/^(openmontage_(?:prepare|stage|save|patch|checkpoint|assemble|preview|review|render|voice)|bash|write|edit|read|read_image|web_fetch)$/.test(d.name)?d.name:'other'
+      const name=/^(openmontage_(?:prepare|stage|save|patch|checkpoint|assemble|draft|preview|review|render|voice)|bash|write|edit|read|read_image|web_fetch)$/.test(d.name)?d.name:'other'
       t.tools[name]=(t.tools[name]||0)+1
     }
     if(type==='tool/result'){
@@ -31,6 +31,10 @@ export function profile(rows,now=Date.now()){
       const text=Array.isArray(msg.content)?msg.content.filter(c=>c.type==='text').map(c=>c.text).join('\n'):''
       let result
       if(/^\s*\{/.test(text))try{result=JSON.parse(text)}catch{}
+      if(result?.protected===true&&Number.isSafeInteger(result.version)&&result.technical_pass===true){
+        if(t.firstPlayableMs==null)t.firstPlayableMs=time-t.start
+        if(result.rough===false&&t.firstRefinedMs==null)t.firstRefinedMs=time-t.start
+      }
       if(result?.saved===true&&result.validated===true&&call?.patches?.has(msg.toolCallId))t.patchesSaved++
       const validation=(result?.draft===true&&Array.isArray(result.issues))||/jsonschema\.exceptions\.ValidationError:|"status"\s*:\s*"needs_patch"/.test(text)
       if(validation)t.validation++

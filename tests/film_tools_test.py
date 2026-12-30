@@ -183,7 +183,14 @@ class Checks(unittest.TestCase):
                     stagekit.checkpoint(project, dict(a, human_approved=True))
                 result = save(project, dict(artifact='research_brief', data=brief()))
                 self.assertTrue(result['saved'], result)
-                cp = stagekit.checkpoint(project, a)
+                if manual:
+                    cp = stagekit.checkpoint(project, a)
+                else:
+                    saved = stagekit.persist(Path(ROOT),project,dict(artifact='research_brief',
+                        data=brief(),revision=result['revision'],review='QA checks'),False)
+                    cp = saved['checkpoint']
+                    self.assertEqual(cp['next_stage']['name'],'proposal')
+                    self.assertIn('decision_log',cp['next_stage']['contracts'])
                 self.assertTrue(cp['written'])
                 self.assertEqual(cp['status'], 'awaiting_human' if manual else 'completed')
                 prev = read_checkpoint(root, project.name, 'research')

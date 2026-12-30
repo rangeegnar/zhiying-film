@@ -123,7 +123,6 @@ def prepare(args):
         remotion=(ROOT/'remotion-composer/node_modules/.bin/remotion').is_file())
     if args.get('project'):
         report['provider_menu'] = stagekit.preflight(ROOT, args.get('refresh') is True)
-        report['first_stage'] = stagekit.stage_info(ROOT, manifest, stages[0])
         report['mandatory_skills'] = manifest.get('required_skills', [])
     if not args.get('project'):
         require(not args.get('pdf'),'指定一个新项目 ID 再提取 PDF')
@@ -144,6 +143,15 @@ def prepare(args):
         require(marker.read_text()==flow,'已有项目流程不一致，请换 ID')
         report.update(project=rel(p),created=created,checkpoints=[k for k in stages if (p/('checkpoint_'+k+'.json')).is_file()])
         if src:report['paper']=extract(src,p)
+        report['first_stage']=stagekit.next_packet(ROOT,p,manifest)
+        if created:
+            report['agent_guide']=(ROOT/'AGENT_GUIDE.md').read_text(encoding='utf-8')
+            source=ROOT/'pipeline_defs'/(flow+'.yaml')
+            if source.is_file():
+                report['pipeline_manifest']=source.read_text(encoding='utf-8')
+            else:
+                report['pipeline_manifest']=manifest
+        report['next_action']='按 agent_guide 使用本预检及 first_stage，不重复检索。先向用户报告能力与审批选择。'
     return report
 
 def synth(payload):
@@ -338,9 +346,12 @@ def draft(args,p):
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
-    return dict(source=rel(p/'artifacts/rough'/(tmp.stem+'.json')),
-                next_step='初稿可播放。核对抽帧后继续完整制作；不可用预演代替成片。',
-                **preserve(args,p,tmp,'rough',temporary=True))
+    result=preserve(args,p,tmp,'rough',temporary=True)
+    if result['rough']:
+        from film_refine import save_motion
+        path=save_motion(p,result['name'],sections,scenes,args)
+        result.update(source=rel(path),fromRough=result['name'])
+    return dict(result,next_step='初稿已归档。核对抽帧后继续精修。HyperFrames 首次编排用 fromRough 继承初稿。')
 
 
 def render(args,p,v):
@@ -365,14 +376,18 @@ def main(op,args):
     require(local(p/'.dsh-openmontage',BASE).is_file(),'请先在新目录调用 openmontage_prepare')
     with locked(p):
         if op in ('save','patch'):
-            from film_artifacts import save
-            return save(p, args, patch=op=='patch')
+            return stagekit.persist(ROOT,p,args,patch=op=='patch')
         if op=='assemble':
+            if args.get('fromRough'):
+                from film_refine import seed
+                return seed(p,args)
             from film_assemble import assemble
             return assemble(p, args)
         if op=='checkpoint':
-            return stagekit.checkpoint(p,args)
+            return stagekit.completed_packet(ROOT,p,args)
         if op=='stage':
+            if not args.get('artifact') and args.get('guide'):
+                return stagekit.next_packet(ROOT,p,stagekit.manifest_for(p),args.get('stage'))
             return stagekit.stage_info(ROOT, stagekit.manifest_for(p), args.get('stage'),
                                        args.get('artifact'), args.get('guide') is True)
         if op=='voice':return voice(args,p)

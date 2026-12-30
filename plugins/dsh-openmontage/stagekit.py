@@ -150,6 +150,50 @@ def manifest_for(project):
     return load_pipeline_readonly(flow)
 
 
+def next_packet(root, project, manifest, stage=None):
+    """Return the next director and related contracts in a single tool response."""
+    from lib.checkpoint import get_next_stage
+    from schemas.artifacts import ARTIFACT_NAMES, load_schema
+    flow = (project/'.dsh-openmontage').read_text()
+    name = stage or get_next_stage(project.parent, project.name, flow)
+    if not name:
+        return None
+    result = stage_info(root, manifest, name, guide=True)
+    schemas = {k:contract(load_schema(k)) for k in result.get('produces',[]) if k in ARTIFACT_NAMES}
+    result['contracts'] = schemas
+    return result
+
+
+def completed_packet(root, project, args):
+    result = checkpoint(project, args)
+    if result.get('written') and result.get('status') == 'completed':
+        try:
+            result['next_stage'] = next_packet(root, project, manifest_for(project))
+        except Exception:
+            result['action'] = '已记录检查点；请用 openmontage_stage 读取下一阶段。'
+    return result
+
+
+def persist(root, project, args, patch):
+    """Optional single-round save and review. Never choose approval on behalf of a user."""
+    from film_artifacts import save
+    from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS
+    result = save(project,args,patch)
+    if not result.get('saved') or not args.get('review'):
+        return result
+    stage = next((k for k,v in CANONICAL_STAGE_ARTIFACTS.items() if v==args['artifact']), None)
+    if not stage:
+        result['action'] = '已保存此辅助产物，检查点应在对应主产物上记录。'
+        return result
+    try:
+        result['checkpoint'] = completed_packet(root,project,dict(stage=stage,review=args['review'],
+                                                                  manual=args.get('manual') is True))
+    except Exception as exc:
+        result['checkpoint'] = dict(written=False,reason=str(exc)[:320],
+                                     action='产物已保存，只补缺失前置条件再用 openmontage_checkpoint，不要重发产物。')
+    return result
+
+
 def checkpoint(project, args):
     """Create a planning checkpoint from validated files, never sign or replace one."""
     from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS, write_checkpoint, read_checkpoint

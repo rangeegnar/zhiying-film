@@ -7,7 +7,7 @@ import tempfile
 import unicodedata
 
 import stagekit
-from film_artifacts import read, checked, write, encode
+from film_artifacts import read, checked, write
 
 SIZES = {'1920×1080': (1920, 1080), '1080×1920': (1080, 1920), '1920×1920': (1920, 1920)}
 
@@ -130,6 +130,7 @@ def frame_layers(layers, library, w, h, exact):
         art = None
         if 'label' in layer:
             # Keep authored callouts and objects in the same coordinate system.
+            need(isinstance(layer['label'],str) and type(layer.get('size',86)) is int,'标注须为文字且字号为整数')
             if max(pos[1::2]) + layer.get('size',86) > h*.24:
                 exact = True
         else:
@@ -249,4 +250,3 @@ def produce(project, sections, scenes, args, ffmpeg, run, output):
         run(cmd, max(60, duration*2), Path(tmp))
     folder=checked(project/'artifacts/rough')
     write(folder/(output.stem+'.ass'),art.encode())
-    write(folder/(output.stem+'.json'),encode(dict(symbols=args.get('symbols',{}),shots=args['shots'],duration=duration,format=args['format'])))

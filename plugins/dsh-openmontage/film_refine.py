@@ -1,0 +1,157 @@
+"""Reuse V1 artwork and timing for a director-authored HyperFrames cut."""
+from html import escape
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from film_artifacts import checked, read, write, encode
+from film_draft import SIZES, frame_layers, path_data, instructions, need
+
+
+def fingerprint(sections, scenes):
+    return hashlib.sha256(json.dumps([sections,scenes], sort_keys=True).encode()).hexdigest()
+
+
+def build(sections, scenes, args):
+    """Every part derives from the approved script or actual motion data."""
+    w,h = SIZES[args['format']]
+    art,clips = instructions(sections, scenes, args)
+    duration = args['duration']
+    out = {}
+    out['layout'] = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"/>
+<style>body{{margin:0;font-family:'Noto Sans CJK SC',sans-serif}}
+#film{{position:relative;overflow:hidden;width:{w}px;height:{h}px;background:{args['shots'][0]['background']}}}
+.shot{{position:absolute;inset:0;width:100%;height:100%}}
+.sub{{position:absolute;width:92%;left:4%;bottom:6%;color:white;text-shadow:0 2px 5px #000,0 0 4px #000;
+text-align:center;font-size:{54 if w>1200 else 42}px;font-weight:600;z-index:20}}
+"""
+    out['look'] = ''
+    out['player'] = f"""</style><script src="gsap.min.js"></script></head><body>
+<div id="film" data-composition-id="root" data-start="0" data-duration="{duration}" data-width="{w}" data-height="{h}">
+"""
+    symbols = {key:path_data(v) for key,v in args.get('symbols',{}).items()}
+    shots = {x['id']:x for x in args['shots']}
+    for i,scene in enumerate(scenes,1):
+        a,b = scene['start_seconds'],scene['end_seconds']
+        shot = shots[scene['id']]
+        content = [f'<svg class="shot clip" id="s{i}" viewBox="0 0 {w} {h}" data-start="{a}" '
+                   f'data-duration="{b-a:.4f}" data-track-index="1" xmlns="http://www.w3.org/2000/svg">',
+                   f'<rect width="{w}" height="{h}" fill="{shot["background"]}"/>']
+        layers=frame_layers(shot['layers'],symbols,w,h,shot.get('exact',False))
+        for n,(layer,shape,pos) in enumerate(layers,1):
+            x,y,x2,y2 = pos
+            content.append(f'<g id="s{i}l{n}" fill="{layer["color"]}" data-move="{x} {y} {x2} {y2}">')
+            if shape:
+                # ASS and SVG have different curve commands; paths were validated as absolute.
+                content.append('<path d="'+shape.translate(str.maketrans('mlb','MLC'))+'"/>')
+            else:
+                size = layer.get('size',86)
+                content.append(f'<text y="{size}" font-size="{size}">{escape(layer["label"])}</text>')
+            content.append('</g>')
+        out[f'scene{i}']='\n'.join(content)+'\n'
+        out[f'detail{i}']=''
+        out[f'end{i}']='</svg>\n'
+    subs=[]
+    def seconds(tc):
+        h,m,s=tc.split(':')
+        return int(h)*3600+int(m)*60+float(s)
+    for line in art.splitlines():
+        if line.startswith('Dialogue: 64,'):
+            _,a,b,_,_,_,_,_,_,text=line.split(',',9)
+            subs.append(f'<div class="sub clip" id="sub{len(subs)}" data-start="{seconds(a):.3f}" '
+                        f'data-duration="{seconds(b)-seconds(a):.3f}" data-track-index="2">{escape(text)}</div>')
+    out['captions']='\n'.join(subs)+'\n'
+    out['voice']=''.join(
+        f'<audio id="vo{i}" src="{Path(file).name}" data-start="{t/100:.3f}" '
+        f'data-duration="{args["tracks"][sections[i]["id"]]["seconds"]:.3f}" data-track-index="3"></audio>\n'
+        for i,(t,file) in enumerate(clips))
+    out['timeline']="""<script>
+window.__timelines=window.__timelines||{};
+const tl=gsap.timeline({paused:true});
+for(const clip of document.querySelectorAll('.clip')){
+  const t=Number(clip.dataset.start),d=Number(clip.dataset.duration);
+  tl.set(clip,{autoAlpha:0},0).set(clip,{autoAlpha:1},t).set(clip,{autoAlpha:0},t+d);
+  for(const layer of clip.querySelectorAll('[data-move]')){
+    const [x,y,endX,endY]=layer.dataset.move.split(' ').map(Number);
+    tl.fromTo(layer,{x,y},{x:endX,y:endY,ease:'none',duration:d,immediateRender:false},t);
+  }
+}
+"""
+    out['motion']=''
+    out['footer']="\nwindow.__timelines.root=tl;</script></div></body></html>"
+    return out, clips
+
+
+def save_motion(project,name,sections,scenes,args):
+    folder=project/'artifacts/rough'
+    path=folder/(name+'.json')
+    chosen={k:args[k] for k in ('format','duration','shots','symbols','needsAudio') if k in args}
+    tracks={}
+    hashes={}
+    if args.get('needsAudio'):
+        for s in sections:
+            file=args['tracks'][s['id']]
+            tracks[s['id']]={k:file[k] for k in ('text','seconds','file')}
+            audio=checked(project/'assets/audio'/Path(file['file']).name)
+            hashes[audio.name]=hashlib.sha256(audio.read_bytes()).hexdigest()
+    chosen.update(tracks=tracks,audioHashes=hashes,approvalKey=fingerprint(sections,scenes))
+    if read(path) is None:
+        write(path,encode(chosen))
+    return path
+
+
+def seed(project, request):
+    from film_draft import approved
+    from workflow import BIN, LIBRARY
+    # A seed must never reset a user's edited index or new block revisions.
+    dest=checked(project/'hyperframes')
+    need(not read(project/'.film-drafts/assembly.json') and not checked(dest/'index.html').exists(),
+         '已有编排。保留现有内容，用 revision 只提交变动块')
+    name=request['fromRough']
+    need(re.fullmatch(r'rough-v[1-9][0-9]*\.mp4',name) and
+         checked(LIBRARY/project.name/name).is_file(),'需要现有初稿文件名')
+    raw=read(project/'artifacts/rough'/(name+'.json'))
+    need(raw,'没有匹配的运动数据')
+    args=json.loads(raw)
+    sections,scenes=approved(project)
+    return install(project,request,args,sections,scenes,BIN)
+
+
+def install(project,request,args,sections,scenes,bin_dir):
+    from film_assemble import assemble
+    name=request['fromRough']
+    dest=checked(project/'hyperframes')
+    need(args['approvalKey']==fingerprint(sections,scenes),'分镜或脚本已变化，须重新核对初稿')
+    parts,clips=build(sections,scenes,args)
+    changed=set()
+    for block in request['blocks']:
+        key=block['id']
+        need(key in parts and not parts[key] and key not in changed and block.get('source','').strip(),
+             '初次只补充 look(CSS)、detail1…N(SVG) 或 motion(GSAP)；不能覆盖基底')
+        changed.add(key)
+        parts[key]=block['source']
+    need(changed,'请补充本片独有的精修内容')
+    # Use the exact GSAP runtime shipped with the installed HyperFrames CLI.
+    cli=(bin_dir/'hyperframes').resolve()
+    candidates=[p/'dist/vendor/npm' for p in cli.parents if p.name=='hyperframes']
+    vendors=sorted(p for base in candidates for p in base.glob('gsap@*/dist/gsap.min.js'))
+    need(vendors,'未发现本地 HyperFrames 依赖，请使用常规编排')
+    def copy_once(src, target):
+        checked(target)
+        data=src.read_bytes()
+        if target.exists():
+            need(target.read_bytes()==data,'编排中存在同名不同内容的素材，保留原件')
+        else:
+            from workflow import output
+            output(target,data)
+    copy_once(vendors[-1],dest/'gsap.min.js')
+    for _,filename in clips:
+        source=checked(project/'assets/audio'/Path(filename).name)
+        need(re.fullmatch(r'cloud-[a-f0-9]{28}\.mp3',source.name),'非法配音素材')
+        need(hashlib.sha256(source.read_bytes()).hexdigest()==args['audioHashes'][source.name],
+             '已确认的音频发生变化')
+        copy_once(source,dest/source.name)
+    result=assemble(project,dict(blocks=[dict(id=k,source=v) for k,v in parts.items()],
+                                 draft=request.get('draft') is True))
+    return dict(result,base=name,editable=list(parts),changed=sorted(changed))

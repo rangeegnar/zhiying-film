@@ -58,6 +58,18 @@ class Draft(unittest.TestCase):
         self.assertEqual((parts[0][0],parts[-1][1]),(100,900))
         self.assertTrue(all(x[1]==y[0] for x,y in zip(parts,parts[1:])))
 
+    def test_editable_base_inherits_geometry_captions_and_timing(self):
+        from film_refine import build
+        sections,scenes,args=design()
+        sections[0]['text']='A < B & C'
+        blocks,clips=build(sections,scenes,args)
+        self.assertIn('A &lt; B &amp; C',blocks['captions'])
+        self.assertIn('data-move="0 25 260 25"',blocks['scene1'])
+        self.assertIn('data-duration="5.0000"',blocks['scene1'])
+        self.assertIn('src="gsap.min.js"',blocks['player'])
+        self.assertEqual(blocks['detail1'],'')
+        self.assertFalse(clips)
+
     def test_voice_must_match_and_fit(self):
         sections,scenes,args=design()
         args.update(needsAudio=True)
