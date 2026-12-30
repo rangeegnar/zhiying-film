@@ -53,6 +53,7 @@ export function apply(ctx){
         return {...out,...slotReport(out.segments,cfg.windows)}
       }
       if(op==='preview')params.duration=cfg.duration
+      if(op==='save'||op==='patch')params.draftDuration=cfg.duration
       if(op==='draft')params.tracks=draftTracks(cfg)
       if(['render','review','draft'].includes(op)){
         params.needsAudio=!!cfg.voice

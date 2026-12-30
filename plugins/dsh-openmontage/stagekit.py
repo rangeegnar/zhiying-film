@@ -267,11 +267,31 @@ def script_windows(project):
         return []
 
 
+def draft_timing_warning(project, artifact, duration):
+    """Report the draft renderer's timing constraint without changing any approval."""
+    if artifact not in ('script', 'scene_plan') or type(duration) is not int or not 5 <= duration <= 300:
+        return None
+    from film_artifacts import read
+    from film_draft import timed
+    scenes = artifact == 'scene_plan'
+    try:
+        doc = json.loads(read(project/'artifacts'/(artifact+'.json')))
+        list(timed(doc['scenes' if scenes else 'sections'], duration, continuous=scenes))
+    except (KeyError, TypeError, OverflowError, OSError, json.JSONDecodeError):
+        return '无法核对预演时序，请检查已保存的时间字段。'
+    except ValueError as exc:
+        return str(exc)[:180]
+
+
 def persist(root, project, args, patch):
     """Optional single-round save and review. Never choose approval on behalf of a user."""
     from film_artifacts import save
     from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS
     result = save(project,args,patch)
+    if result.get('saved'):
+        warning = draft_timing_warning(project, args.get('artifact'), args.get('draftDuration'))
+        if warning:
+            result['draftTimingWarning'] = warning
     if result.get('saved') and args.get('artifact')=='script':
         result['scriptWindows']=script_windows(project)
     if result.get('saved') and args.get('artifact') in ('script','scene_plan'):

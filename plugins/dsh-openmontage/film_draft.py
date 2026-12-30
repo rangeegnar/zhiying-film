@@ -111,12 +111,15 @@ def timed(records, duration, *, continuous):
     for row in records:
         name = row['id']
         a,b = round(row['start_seconds']*100), round(row['end_seconds']*100)
-        need(name and name not in ids and last <= a < b <= duration*100 and
-             (not continuous or a==last), '时序重叠、缺口或重复编号：'+str(name))
+        need(name and name not in ids, f'编号为空或重复：{name}')
+        need(a>=last, f'{name} 起点 {a/100:.2f}s 早于上段终点 {last/100:.2f}s')
+        need(not continuous or a==last, f'{name} 起点 {a/100:.2f}s 与上段终点 {last/100:.2f}s 之间有缺口')
+        need(a<b, f'{name} 终点 {b/100:.2f}s 须晚于起点 {a/100:.2f}s')
+        need(b<=duration*100, f'{name} 终点 {b/100:.2f}s 超出预演目标 {duration}s')
         last = b
         ids.add(name)
         yield name,a,b
-    need(not continuous or last==duration*100,'分镜应覆盖完整目标片长')
+    need(not continuous or last==duration*100,f'分镜终点 {last/100:.2f}s 未覆盖预演目标 {duration}s')
 
 
 def frame_layers(layers, library, w, h, exact):

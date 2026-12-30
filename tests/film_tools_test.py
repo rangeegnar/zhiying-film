@@ -17,6 +17,25 @@ if ROOT:
 
 
 class PacketSize(unittest.TestCase):
+    def test_draft_timing_warning_before_render_is_read_only(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t)
+            (p/'artifacts').mkdir()
+            for kind,key in [('script','sections'),('scene_plan','scenes')]:
+                f = p/'artifacts'/(kind+'.json')
+                row = dict(id='last',start_seconds=0,end_seconds=12.03,text='private')
+                raw = json.dumps({key:[row]})
+                f.write_text(raw)
+                self.assertEqual(stagekit.draft_timing_warning(p,kind,12),'last 终点 12.03s 超出预演目标 12s')
+                self.assertEqual(f.read_text(),raw)
+                self.assertIsNone(stagekit.draft_timing_warning(p,kind,None))
+                row['end_seconds']=11
+                f.write_text(json.dumps({key:[row]}))
+                self.assertEqual(bool(stagekit.draft_timing_warning(p,kind,12)),kind=='scene_plan')
+                row['end_seconds']=12.001
+                f.write_text(json.dumps({key:[row]}))
+                self.assertIsNone(stagekit.draft_timing_warning(p,kind,12))
+
     def test_revisions_cannot_reuse_an_old_approval(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)
