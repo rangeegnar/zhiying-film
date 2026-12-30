@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {voiceTiming} from '../plugins/film-v1.2/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
 import {filmTextChoice} from '../plugins/film-v1.3/dsh-film-command/saved.js'
 
@@ -27,4 +28,12 @@ test('trace measures waits, finds errors even with exit 0 and never prints input
   assert.equal(t.pending.ms,220);assert(!JSON.stringify(t).includes('secret'))
   push('turn/end',310)
   assert(!profile(rows)[0].pending)
+})
+
+test('measured timings keep every cue, including repeated audio, and expose overruns',()=>{
+  const a={id:'a',seconds:0.551},b={id:'b',seconds:0.551}
+  const {timing}=voiceTiming([a,b],1)
+  assert.equal(timing.remainingMs,-102)
+  assert.deepEqual(timing.cues[1],{id:'b',startMs:551,endMs:1102})
+  assert.deepEqual(voiceTiming([a,{id:'c'}],10),{})
 })

@@ -34,6 +34,13 @@ const defs = [
       id:{type:'string',required:true},text:{type:'string',required:true},retake:{type:'boolean',description:'主动要求重录时才用 true'}
     }}}
   }],
+  ['openmontage_assemble','按块原样拼接自创 HyperFrames 源码，不套模板、不执行。首次按 blocks 顺序，后续传 revision 和变动块；draft=true 暂存，最后发布到 hyperframes/index.html。',{
+    project,revision:{type:'string'},draft:{type:'boolean'},order:{type:'array',items:{type:'string'},description:'仅改顺序时传全部块名'},
+    blocks:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
+      id:{type:'string',required:true},source:{type:'string',required:true,description:'原样拼接，自带分隔符。重复结构可用 {{0}}、{{1}} 等列占位配合 rows。'},
+      rows:{type:'array',items:{type:'array',items:{type:'string'}},description:'每行字符串逐列原样代入，不转义、不执行。只用自行编写的安全值。'}
+    }}}
+  }],
   ['openmontage_render','仅在用户已确认制作、决定使用 HyperFrames 并完成编排之后调用。对项目 hyperframes/index.html 做 lint，离线 30fps 高质量渲染到新文件，自动做技术检查并抽帧。不能替代审片、事实核对与流程检查点。',{project,mp4,duration,needsAudio}],
   ['openmontage_review','对当前 mon5 项目已有 MP4 一次检查音视频流、尺寸帧率、解码、静音、时长、散列并抽帧；不重新渲染。需读抽帧图进行视觉审查。',{project,mp4:{...mp4,required:true},duration,needsAudio}]
 ]

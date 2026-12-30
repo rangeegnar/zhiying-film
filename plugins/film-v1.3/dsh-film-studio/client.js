@@ -358,7 +358,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           continue
         }
         if(e.type==='tool/call'){
-          const label={openmontage_save:'校验并保存产物',openmontage_patch:'局部修正产物',openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
+          const label={openmontage_assemble:'编排镜头',openmontage_save:'校验并保存产物',openmontage_patch:'局部修正产物',openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
           const activity=[{name:typeof label==='string'?label:'调用工具',id:d.callId,start:t},...job.activity].slice(0,20)
           update(job,{activity})
           if(d.name==='present'&&Array.isArray(args.files)){

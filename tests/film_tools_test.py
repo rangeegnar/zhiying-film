@@ -110,5 +110,42 @@ class JsonPatch(unittest.TestCase):
             self.assertFalse((p/'outside').exists())
 
 
+class Assembly(unittest.TestCase):
+    def test_draft_publish_one_block_and_conflicts(self):
+        from film_assemble import assemble, pending
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            dest = p/'hyperframes/index.html'
+            head = dict(id='header', source='<html>\n')
+            scene = dict(id='scene', source='<i id="{{0}}">{{1}}</i>', rows=[['a','{{0}}'],['b','B']])
+            foot = dict(id='end', source='</html>')
+            draft = assemble(p, dict(blocks=[head, scene], draft=True))
+            self.assertTrue(pending(p))
+            self.assertFalse(dest.exists())
+            first = assemble(p, dict(blocks=[foot], revision=draft['revision']))
+            self.assertFalse(pending(p))
+            self.assertEqual(dest.read_text(), '<html>\n<i id="a">{{0}}</i><i id="b">B</i></html>')
+            scene['rows'][1][1] = 'C'
+            updated = assemble(p, dict(blocks=[scene], revision=first['revision']))
+            self.assertEqual(updated['updated'], ['scene'])
+            self.assertEqual(dest.read_text(), '<html>\n<i id="a">{{0}}</i><i id="b">C</i></html>')
+            self.assertTrue(assemble(p, dict(blocks=[foot], revision=first['revision']))['conflict'])
+            dest.write_text('manual')
+            with self.assertRaises(ValueError):
+                assemble(p, dict(blocks=[head], revision=updated['revision']))
+            self.assertEqual(dest.read_text(), 'manual')
+
+    def test_invalid_rows_names_order_and_limits(self):
+        from film_assemble import assemble, expand
+        with tempfile.TemporaryDirectory() as d:
+            for args in [dict(blocks=[dict(id='x', source='ok')], order=[]),
+                         dict(blocks=[dict(id='../x', source='ok')]),
+                         dict(blocks=[dict(id='x', source='{{0}}', rows=[['x','y']])])]:
+                with self.assertRaises(ValueError):
+                    assemble(Path(d), args)
+            with self.assertRaises(ValueError):
+                expand(dict(source='{{0}}{{0}}', rows=[['z'*10]]), 15)
+
+
 if __name__ == '__main__':
     unittest.main()

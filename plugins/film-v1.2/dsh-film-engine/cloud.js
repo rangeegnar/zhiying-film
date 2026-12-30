@@ -1,5 +1,6 @@
 // The only audio bytes accepted here come from the selected cloud provider.
 // Local ffprobe validates the returned file; there is no on-device voice engine.
+import {voiceTiming} from './timing.js'
 import {defineTool} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/index.js'
 import {mkdir,realpath,writeFile,rename,unlink,stat} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
@@ -68,5 +69,6 @@ export async function speak(cfg,args,signal){
     }
   }
   await Promise.all([worker(),worker()])
-  return {blocked,unique:queue.size,segments:jobs.map(({id,key})=>({id,...(results.get(key)||{status:'skipped'})}))}
+  const segments=jobs.map(({id,key})=>({id,...(results.get(key)||{status:'skipped'})}))
+  return {blocked,unique:queue.size,segments,...(blocked?{}:voiceTiming(segments,cfg.duration))}
 }

@@ -243,6 +243,8 @@ def inspect_video(args,p,v):
                 next='使用 read_image 审阅抽帧，并核对音画同步和事实。技术检查不等于最终审片。')
 
 def render(args,p,v):
+    from film_assemble import pending
+    require(not pending(p),'还有编排草稿，请先确认生成完整编排')
     src=local(p/'hyperframes',BASE)
     index=local(src/'index.html',BASE)
     require(index.is_file(),'缺少 hyperframes/index.html')
@@ -269,6 +271,9 @@ def main(op,args):
         if op in ('save','patch'):
             from film_artifacts import save
             return save(p, args, patch=op=='patch')
+        if op=='assemble':
+            from film_assemble import assemble
+            return assemble(p, args)
         if op=='stage':
             return stagekit.stage_info(ROOT, stagekit.manifest_for(p), args.get('stage'),
                                        args.get('artifact'), args.get('guide') is True)
