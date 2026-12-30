@@ -9,7 +9,7 @@ BUILD = ROOT / "build"
 PLUGINS = {
     "dsh-film-guard": "index.js client.js",
     "dsh-openmontage": "index.js client.js workflow.py stagekit.py film_artifacts.py film_assemble.py film_draft.py film_refine.py",
-    "film-v1.2/dsh-film-engine": "index.js cloud.js timing.js",
+    "film-v1.2/dsh-film-engine": "index.js cloud.js timing.js design.js",
     "film-v1.3/dsh-film-command": "index.js client.js providers.js saved.js",
     "film-v1.3/dsh-film-studio": "index.js client.js",
 }

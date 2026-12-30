@@ -52,7 +52,8 @@ const defs = [
   }],
   ['openmontage_draft','分镜审批通过后立即一次提交全部简图，先做完整 V1 动态预演，保留配音与字幕。读取获批脚本、分镜和已合成的音轨，不重写正文。本工具不是最终合成或终审。',{
     project,symbols:{type:'object',properties:{},additionalProperties:true,description:'共享图形字典，例如 {"a":"M0 0 L180 80 0 160 Z"}。重复图形仅写一次。'},
-    shots:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
+    reuseDesign:{type:'string',description:'仅重试本轮失败的未改动设计时传错误中的引用，省略 shots 和 symbols。首次及改动后须传完整 shots。'},
+    shots:{type:'array',items:{type:'object',additionalProperties:false,properties:{
       id:{type:'string',required:true,description:'对应 scene_plan 的镜头 id，每镜一项'},
       background:{type:'string',required:true,description:'#RRGGBB 背景色'},
       exact:{type:'boolean',description:'默认小图形整组自适应安全区；保持绝对构图或特写时指定 true'},
