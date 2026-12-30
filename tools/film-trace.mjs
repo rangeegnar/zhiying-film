@@ -6,9 +6,14 @@ export function profile(rows,now=Date.now()){
   const turns=[]
   let t,step,call
   for(const {type,time,data:d={}} of rows){
-    if(type==='turn/start'){t={start:time,steps:0,modelMs:0,toolMs:0,errors:0,validation:0,tools:{},slow:[],patchesSaved:0};step=call=null}
+    if(type==='turn/start'){t={start:time,steps:0,modelMs:0,toolMs:0,errors:0,validation:0,retries:0,limited:0,transport:0,spills:0,stageErrors:0,tools:{},slow:[],patchesSaved:0};step=call=null}
     if(!t)continue
     if(type==='command/done'&&/^视频制作 · film-[0-9a-f]{12}/.test(d.text||''))turns.push(t)
+    if(type==='llm/retry'){
+      t.retries++
+      if(d.failure?.status===429)t.limited++
+      else if(d.failure?.code==='TRANSPORT')t.transport++
+    }
     if(type==='step/start'){step=time;t.steps++}
     if(type==='assistant/message'&&step!=null){
       const ms=time-step
@@ -29,6 +34,7 @@ export function profile(rows,now=Date.now()){
     if(type==='tool/result'){
       const msg=d.message||{}
       const text=Array.isArray(msg.content)?msg.content.filter(c=>c.type==='text').map(c=>c.text).join('\n'):''
+      if(text.includes('/tmp/dsh-spill-')&&text.includes('Use read with offset/limit'))t.spills++
       let result
       if(/^\s*\{/.test(text))try{result=JSON.parse(text)}catch{}
       if(result?.protected===true&&Number.isSafeInteger(result.version)&&result.technical_pass===true){
@@ -37,8 +43,13 @@ export function profile(rows,now=Date.now()){
       }
       if(result?.saved===true&&result.validated===true&&call?.patches?.has(msg.toolCallId))t.patchesSaved++
       const validation=(result?.draft===true&&Array.isArray(result.issues))||/jsonschema\.exceptions\.ValidationError:|"status"\s*:\s*"needs_patch"/.test(text)
+      const cp=result?.checkpoint??result
+      if(cp?.status==='awaiting_human')t.awaitingApproval=true
+      if(cp?.status==='completed')t.awaitingApproval=false
+      const failedStage=cp?.written===false && !!cp.reason
+      if(failedStage)t.stageErrors++
       if(validation)t.validation++
-      if(validation||msg.isError||text.includes('Traceback (most recent call last):'))t.errors++
+      if(validation||failedStage||msg.isError||text.includes('Traceback (most recent call last):'))t.errors++
       if(call?.ids.delete(msg.toolCallId)&&!call.ids.size){t.toolMs+=time-call.start;call=null}
     }
     if(type==='turn/end'){t.elapsedMs=time-t.start;t=null}

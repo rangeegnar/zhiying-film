@@ -53,3 +53,22 @@ test('trace separates draft validation, successful field patches and visual revi
   assert.equal(t.patchesSaved,1)
   assert.equal(t.tools.read_image,1)
 })
+
+test('Film counts retries, spill files and failed checkpoint writes without leaking the payload',()=>{
+  const rows=[]
+  const push=(type,data={})=>rows.push({type,time:rows.length,data})
+  push('turn/start')
+  push('command/done',{text:'视频制作 · film-0123456789ab'})
+  for(const failure of [{code:'TRANSPORT',message:'private'},{status:429,message:'private'}]){
+    push('llm/retry',{failure});push('llm/retry-started')
+  }
+  for(const text of ['… /tmp/dsh-spill-private. Use read with offset/limit',
+                      JSON.stringify({saved:true,checkpoint:{written:false,reason:'private'}}),
+                      JSON.stringify({status:'awaiting_human'})])
+    push('tool/result',{message:{content:[{type:'text',text}]}})
+  push('turn/end')
+  const [x]=profile(rows)
+  assert.deepEqual([x.retries,x.limited,x.transport,x.spills,x.stageErrors,x.errors],[2,1,1,1,1,1])
+  assert.equal(x.awaitingApproval,true)
+  assert(!JSON.stringify(x).includes('private'))
+})

@@ -106,8 +106,13 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       return history.get(id)
     }
   }
+  const stageTitles=new Map(Object.entries({research:'研究分析',proposal:'视觉方案',script:'旁白脚本',scene_plan:'分镜设计',assets:'素材',edit:'剪辑',compose:'合成',publish:'交付'}))
+  function retryLabel(data){
+    const reason=data.failure?.status===429?'模型限流':data.failure?.code==='TRANSPORT'?'连接中断':'模型请求未完成'
+    return reason+'，第 '+(Number.isSafeInteger(data.retry)?data.retry:1)+' 次重试'
+  }
   function roundState(start){
-    return {start,end:0,status:'running',modelSince:0,steps:{},issues:[],checked:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
+    return {start,end:0,status:'running',awaiting:'',retryLabel:'',modelSince:0,steps:{},issues:[],checked:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
   }
   // Projection from Session events. Never inspect user prompts, assistant chunks or internal traces.
   function connect(ctx,sid,isSelected){
@@ -367,6 +372,8 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           continue
         }
         if(e.type==='step/start'&&turnProject===job.id)update(job,{modelSince:t})
+        if(e.type==='llm/retry'&&turnProject===job.id)update(job,{retryLabel:retryLabel(d)})
+        if(job.retryLabel&&['assistant/message','step/end','tool/call','turn/end'].includes(e.type))update(job,{retryLabel:''})
         if(job.modelSince&&['assistant/message','step/end','tool/call','turn/end'].includes(e.type))update(job,{modelSince:0})
         if(e.type==='tool/call'){
           const label={openmontage_draft:'生成动态初稿',openmontage_checkpoint:'记录阶段检查点',openmontage_preview:'检查编排并抽帧',openmontage_assemble:'编排镜头',openmontage_save:'校验并保存产物',openmontage_patch:'局部修正产物',openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
@@ -375,6 +382,10 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           if(d.name==='present'&&Array.isArray(args.files)){
             const name=args.files.map(f=>outputName(job.id,f?.path)).find(Boolean)
             if(name)calls.set(d.callId,{op:'present',id:job.id,name})
+          }
+          if(/^openmontage_(save|patch|checkpoint)$/.test(d.name)){
+            calls.set(d.callId,{op:'stageResult',id:job.id,stage:args.stage})
+            continue
           }
           if(!/^openmontage_(?:prepare|draft|render|review|voice)$/.test(d.name))continue
           const op=d.name.slice(12)
@@ -393,6 +404,16 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           for(const block of m.content||[]){
             if(block.type!=='text')continue
             try{data=JSON.parse(block.text);break}catch{}
+          }
+          if(call.op==='stageResult'){
+            const cp=data?.checkpoint??data
+            const stage=cp?.stage||call.stage
+            if(cp?.status==='awaiting_human')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:'产物已保存，等待确认后继续。'})
+            else if(cp?.status==='completed')update(job,{awaiting:'',notice:''})
+            else if(cp?.reason&&cp?.written===false)update(job,{notice:'产物已保存，阶段检查未通过。'})
+            else if(data?.draft&&data?.saved===false)update(job,{notice:'暂存为草稿，等待模型修正。'})
+            dirty=true
+            continue
           }
           update(job,{tool:'',notice:m.isError?'工具执行未通过，等待后续处理。':data.blocked?'部分配音未完成。':''})
           if(!m.isError){
@@ -437,9 +458,9 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         if(type==='command/run'&&d.name==='film'){
           page.push({type:'event',event:{seq,time,type,data:{name:'film',commandId:d.commandId}}})
         }else if(type==='tool/call'){
-          if(!/^(openmontage_(stage|prepare|draft|render|review|voice)|present|bash|write|edit)$/.test(d.name))continue
+          if(!/^(openmontage_(stage|prepare|save|patch|checkpoint|draft|render|review|voice)|present|bash|write|edit)$/.test(d.name))continue
           const a=toolArgs(d)||{}
-          const args={project:a.project,mp4:a.mp4}
+          const args={project:a.project,mp4:a.mp4,stage:a.stage}
           if(d.name==='present'&&Array.isArray(a.files))args.files=a.files.map(f=>({path:f?.path}))
           if(['bash','write','edit'].includes(d.name)){
             const path=d.name==='bash'?a.command:a.path||a.file_path
@@ -454,9 +475,16 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           if(!isError&&Array.isArray(content)){
             for(const block of content){
               if(block?.type!=='text'||typeof block.text!=='string'||!block.text.startsWith('{'))continue
-              if(!/"(file|technical_pass|paper|issues|blocked)"\s*:/.test(block.text))continue
+              if(!/"(file|technical_pass|paper|issues|blocked|checkpoint|written|saved)"\s*:/.test(block.text))continue
               try{
-                const {file,technical_pass,paper,issues,blocked}=JSON.parse(block.text)
+                const raw=JSON.parse(block.text)
+                const {file,technical_pass,paper,issues,blocked}=raw
+                const cp=raw.checkpoint??raw
+                if(cp.written!==undefined||raw.saved===false){
+                  const {stage,status,written}=cp
+                  message.content.push({type:'text',text:JSON.stringify({stage,status,written,reason:!!cp.reason,saved:raw.saved,draft:raw.draft})})
+                  break
+                }
                 message.content.push({type:'text',text:JSON.stringify({file,technical_pass,paper:{pages:paper?.pages},
                   issues:Array.isArray(issues)?issues.slice(0,8).map(x=>str(x,100)):[],blocked})})
                 break
@@ -661,6 +689,10 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       ['素材与编排',d.edit_decisions||d.asset_manifest||s.hasSource,s.hasSource?'已有动画源文件':'',str(d.edit_decisions?.render_runtime)],
       rendering,review
     ]
+    if(s.awaiting){
+      const row=rows.find(([title])=>title===s.awaiting||title==='素材与编排'&&['素材','剪辑'].includes(s.awaiting))
+      if(row){row[1]=false;row[2]='待确认'}
+    }
     const count=rows.filter(r=>r[1]).length
     const activeOp=s.tool==='render'&&hasMedia?'review':s.tool||(s.revision&&!hasMedia?'edit':'')
     return h('div',{style:{...style.grid,gap:9}},
@@ -1102,14 +1134,14 @@ function filmTextChoice(value,preference){
     R.useEffect(()=>{if(live){tick(Date.now());const t=setInterval(()=>tick(Date.now()),1000);return()=>clearInterval(t)}},[live,s.id,s.start])
     const title=s.docs.script?.title||s.docs.research_brief?.topic
     const act=s.activity||[],current=act.find(a=>!a.end)
-    const modelWait=live&&s.modelSince&&!current?'等待模型完成本轮 · '+clock(Math.max(0,now-s.modelSince)/1000):''
+    const modelWait=live&&s.modelSince&&!current?(s.retryLabel||'等待模型完成本轮')+' · '+clock(Math.max(0,now-s.modelSince)/1000):''
     const lastActivity=act[0]
     const log=act.length?h('div',{style:style.grid},...act.map(a=>h('div',{key:a.id,style:style.row},
       h(StateDot,{state:a.failed?'error':a.end?'done':live?'ongoing':'idle',size:12}),
       h('span',null,a.name),h('span',{style:style.note},clock((a.start-s.start)/1000)+' · '+(a.end?((a.end-a.start)/1000).toFixed(1)+' s':live?'进行中 '+clock(Math.max(0,now-a.start)/1000):'已停止'))))):null
     const currentVersion=currentMovie(s)
     const task=s.tool==='draft'?'正在生成动态初稿':s.tool==='render'?(currentVersion?'正在检查视频':'正在渲染'):({prepare:'正在准备项目',review:'正在检查视频',voice:'正在合成配音'})[s.tool]
-    const label=s.reading&&!live?'正在读取项目…':s.broken&&!live?'项目暂时不可用':live?(task||current?.name||modelWait||(s.revision?'修改中':'制作中')):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':currentVersion?(currentVersion.name.startsWith('rough-v')?'初稿已导出':'已导出'):'本轮结束，尚未出片'
+    const label=s.reading&&!live?'正在读取项目…':s.broken&&!live?'项目暂时不可用':live?(task||current?.name||modelWait||(s.revision?'修改中':'制作中')):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':s.awaiting?s.awaiting+'待确认':currentVersion?(currentVersion.name.startsWith('rough-v')?'初稿已导出':'已导出'):'本轮结束，尚未出片'
     const info=s.detail?.split(' · ')||[]
     return h('section',{'aria-label':'视频制作看板',style:{...style.content,boxSizing:'border-box',width:'100%',height:'100%',overflow:'auto',padding:'16px 20px 30px'}},
       h('div',{style:{...style.grid,gap:18}},
