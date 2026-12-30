@@ -12,6 +12,9 @@ BIN = ROOT / '.local-setup' / 'bin'
 CACHE = Path.home() / '.dsh' / 'attachments' / 'v1' / 'files'
 sys.path.append(str(ROOT))
 os.umask(0o077)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stagekit
+
 
 def require(test, msg):
     if not test:
@@ -116,6 +119,10 @@ def prepare(args):
         styles=list_playbooks(),voice='ecnu-tts · xiayu / liwa · 缓存优先',approval='按工作区规则保留各阶段审批和审片。')
     report['available'].update(pymupdf=bool(importlib.util.find_spec('pymupdf')),
         remotion=(ROOT/'remotion-composer/node_modules/.bin/remotion').is_file())
+    if args.get('project'):
+        report['provider_menu'] = stagekit.preflight(ROOT, args.get('refresh') is True)
+        report['first_stage'] = stagekit.stage_info(ROOT, manifest, stages[0])
+        report['mandatory_skills'] = manifest.get('required_skills', [])
     if not args.get('project'):
         require(not args.get('pdf'),'指定一个新项目 ID 再提取 PDF')
         return report
@@ -259,6 +266,9 @@ def main(op,args):
     p=pidpath(args.get('project'))
     require(local(p/'.dsh-openmontage',BASE).is_file(),'请先在新目录调用 openmontage_prepare')
     with locked(p):
+        if op=='stage':
+            return stagekit.stage_info(ROOT, stagekit.manifest_for(p), args.get('stage'),
+                                       args.get('artifact'), args.get('guide') is True)
         if op=='voice':return voice(args,p)
         v=media(args,p)
         if op=='review':return inspect_video(args,p,v)

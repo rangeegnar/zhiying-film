@@ -358,7 +358,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           continue
         }
         if(e.type==='tool/call'){
-          const label={openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
+          const label={openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
           const activity=[{name:typeof label==='string'?label:'调用工具',id:d.callId,start:t},...job.activity].slice(0,20)
           update(job,{activity})
           if(d.name==='present'&&Array.isArray(args.files)){
@@ -426,7 +426,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         if(type==='command/run'&&d.name==='film'){
           page.push({type:'event',event:{seq,time,type,data:{name:'film',commandId:d.commandId}}})
         }else if(type==='tool/call'){
-          if(!/^(openmontage_(prepare|render|review|voice)|present|bash|write|edit)$/.test(d.name))continue
+          if(!/^(openmontage_(stage|prepare|render|review|voice)|present|bash|write|edit)$/.test(d.name))continue
           const a=toolArgs(d)||{}
           const args={project:a.project,mp4:a.mp4}
           if(d.name==='present'&&Array.isArray(a.files))args.files=a.files.map(f=>({path:f?.path}))
