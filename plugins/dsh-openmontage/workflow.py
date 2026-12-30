@@ -6,7 +6,7 @@ import fcntl, hashlib, importlib.util, json, math, os, re, shutil, subprocess, s
 from pathlib import Path
 from fractions import Fraction
 
-ROOT = Path('/home/film/mon5')
+ROOT = Path(os.environ['FILM_ENGINE_ROOT'])
 BASE = ROOT / 'projects'
 BIN = ROOT / '.local-setup' / 'bin'
 CACHE = Path.home() / '.dsh' / 'attachments' / 'v1' / 'files'

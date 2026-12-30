@@ -11,7 +11,7 @@ Copy-Item cache/electron/* -Destination $root -Recurse
 Rename-Item "$root\electron.exe" DeepSeekHarness.exe
 Remove-Item -LiteralPath "$root\resources\default_app.asar"
 $bin="$root\DeepSeekHarness.exe"
-& tools/vendor/node_modules/rcedit/bin/rcedit-x64.exe $bin --set-version-string ProductName "DeepSeek Harness" --set-version-string FileDescription "DeepSeek Harness" --set-version-string CompanyName "Local Film integration" --set-version-string InternalName DeepSeekHarness --set-icon build/dsh-stock.ico --set-version-string OriginalFilename DeepSeekHarness.exe --set-product-version 0.1.5.0 --set-file-version 0.1.5.0
+& tools/vendor/node_modules/rcedit/bin/rcedit-x64.exe $bin --set-version-string ProductName "DeepSeek Harness" --set-version-string FileDescription "DeepSeek Harness" --set-version-string CompanyName "Local Film integration" --set-version-string InternalName DeepSeekHarness --set-icon build/dsh-stock.ico --set-version-string OriginalFilename DeepSeekHarness.exe --set-product-version 0.1.6.0 --set-file-version 0.1.6.0
 if ($LASTEXITCODE) {throw "resource editor $LASTEXITCODE"}
 Copy-Item app,host -Destination "$root\resources" -Recurse
 mkdir "$root\resources\build" |Out-Null
@@ -39,7 +39,7 @@ try{
     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arc,$f.FullName,$p,$method)|Out-Null
   }
 }finally{$arc.Dispose();$stream.Dispose()}
-$exe="$base\dist\DSH-0.1.5-win-x64-Setup.exe"
+$exe="$base\dist\DSH-0.1.6-win-x64-Setup.exe"
 if(Test-Path $exe){throw 'Save previous installer first'}
 $out=[IO.File]::Open($exe,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
 try{

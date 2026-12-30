@@ -7,8 +7,9 @@ const qa=!app.isPackaged&&process.argv.includes('--verify-zhiying')
 const product=path.resolve(__dirname,'..'),front=path.join(product,'build','frontend')
 const baseURL='dsh-app://app/'
 const name=app.getName()
-let workspace
-const store=path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA':'ZhiYingFilm')
+let workspace,filmRoot
+const locations=require('./locations.cjs')
+const store=path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA-library016':'ZhiYingFilm')
 app.setPath('userData',store)
 app.setAppUserModelId('cn.zhiying.Film')
 app.commandLine.appendSwitch('lang','zh-CN')
@@ -27,19 +28,18 @@ function fail(message){
   ending=true
   if(qa)process.exitCode=1
   log('ERROR '+message)
-  if(!qa)dialog.showErrorBox('DeepSeek Harness · 未能启动',message+'\n请确认 WSL Ubuntu 可以启动，或查看：\n'+logfile)
+  if(!qa)dialog.showErrorBox('DeepSeek Harness · 未能启动',message+'\n运行日志：\n'+logfile)
   app.quit()
 }
-const stages={runtime:'首次启动 · 正在准备 DSH',engine:'首次启动 · 正在准备渲染环境',plugins:'正在装载 Film 1.3',montage:'正在准备 OpenMontage',host:'正在打开本地工作区'}
+const stages={library:'正在核对项目资料并保留旧版工程',runtime:'首次启动 · 正在准备 DSH',engine:'首次启动 · 正在准备渲染环境',plugins:'正在装载 Film 1.3',montage:'正在准备 OpenMontage',host:'正在打开本地工作区'}
 const delay=ms=>new Promise(r=>setTimeout(r,ms))
 async function launchHost(){
-  const wsl=path.join(process.env.SystemRoot,'System32','wsl.exe')
-  const linuxPath='/mnt/'+product[0].toLowerCase()+product.slice(2).replaceAll('\\','/')
-  if(!/^[a-z]:\\/i.test(product))throw Error('请将应用安装到本地磁盘')
+  workspace=locations.configured(product,qa,app.isPackaged)
+  const [program,args,extra]=locations.host(product,workspace,qa)
   return new Promise((resolve,reject)=>{
-    child=spawn(wsl,['-d','Ubuntu','--cd',linuxPath,'--exec','/usr/bin/python3','-I','-B','-u','host/start.py',...(qa?['--test']:[])],
-       {windowsHide:true,stdio:['pipe','pipe','pipe']})
-    const timer=setTimeout(()=>reject(Error('工作区启动超时')),240000)
+    child=spawn(program,args,{cwd:product,windowsHide:true,stdio:['pipe','pipe','pipe']})
+    extra?.init(child)
+    const timer=setTimeout(()=>reject(Error('工作区启动超时')),600000)
     child.on('error',reject)
     child.stdin.on('error',()=>{})
     child.on('exit',(code)=>{
@@ -55,15 +55,21 @@ async function launchHost(){
       if(stages[data.phase])log(stages[data.phase])
       if(data.module)log(data.module)
       if(Number.isInteger(data.port)&&data.port>1024&&data.port<65536&&data.launch){
-        clearTimeout(timer);resolve(data)
+        clearTimeout(timer)
+        try{resolve(extra?extra.forward(data):data)}catch(error){reject(error)}
       }
     })
   })
 }
 async function connect(){
   const info=await launchHost()
-  if(!/^[A-Za-z0-9_.-]+$/.test(info.user)||info.user.startsWith('.'))throw Error('不支持此 WSL 用户目录')
-  workspace=path.win32.join('\\\\wsl.localhost\\Ubuntu\\home',info.user,'.local','share','zhiying-film',qa?'qa-native':'user')
+  if(!workspace){
+    if(!/^[A-Za-z0-9_.-]+$/.test(info.user)||info.user.startsWith('.'))throw Error('用户目录无效')
+    const home=process.platform==='win32'?path.win32.join('\\\\wsl.localhost\\Ubuntu\\home',info.user):app.getPath('home')
+    workspace=path.join(home,'.local','share','zhiying-film',qa?'qa-library016':'user','projects')
+  }
+  filmRoot=info.engineRoot
+  if(!filmRoot?.startsWith('/'))throw Error('未能定位制片引擎')
   endpoint='http://127.0.0.1:'+info.port
   // The one-time owner URL and the HttpOnly session are confined to the main process.
   for(let i=0;i<35;i++){
@@ -115,8 +121,8 @@ function owns(event){return main&&!main.isDestroyed()&&event.sender===main.webCo
 function menu(){
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {label:name,submenu:[
-      {label:'关于 DeepSeek Harness',click:()=>dialog.showMessageBox(main,{title:'关于 DeepSeek Harness',message:name,detail:'DeepSeek Harness 0.4.0-rc.1\nFilm 1.3  ·  OpenMontage  ·  WSL 2\n本地集成版 '+app.getVersion()+'（非官方发行）',buttons:['好']})},
-      {label:'打开成片目录',accelerator:'Ctrl+Shift+O',click:()=>workspace&&shell.openPath(workspace+'\\projects')},
+      {label:'关于 DeepSeek Harness',click:()=>dialog.showMessageBox(main,{title:'关于 DeepSeek Harness',message:name,detail:'DeepSeek Harness 0.4.0-rc.1\nFilm 1.3  ·  OpenMontage\n本地集成版 '+app.getVersion()+'（非官方发行）',buttons:['好']})},
+      {label:'打开项目资料目录',accelerator:'Ctrl+Shift+O',click:()=>workspace&&shell.openPath(workspace)},
       {label:'打开运行日志',click:()=>shell.showItemInFolder(logfile)},{type:'separator'},
       {label:'退出 DeepSeek Harness',accelerator:'Alt+F4',click:()=>main.close()}]},
     {label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]},
@@ -141,6 +147,7 @@ async function run(){
     d.requestHeaders.Origin=endpoint
     done({requestHeaders:d.requestHeaders})
   })
+  ipcMain.on('film:root',event=>{event.returnValue=owns(event)?filmRoot:null})
   ipcMain.handle('zy:ready',e=>{if(!owns(e))throw Error('Not the desktop frame');return boot})
   ipcMain.handle('zy:failed',(e,reason)=>{if(owns(e)){log('boot failure '+reason);fail('工作区插件初始化失败。')}})
   menu()

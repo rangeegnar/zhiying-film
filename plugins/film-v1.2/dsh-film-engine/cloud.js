@@ -5,7 +5,7 @@ import {mkdir,realpath,writeFile,rename,unlink,stat} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-const run=promisify(execFile),root='/home/film/mon5'
+const run=promisify(execFile),root=process.env.FILM_ENGINE_ROOT
 export function voiceTool(){
   return defineTool({name:'openmontage_voice',description:'按本次用户已选定的云端音色，为确认的脚本合成 MP3。一次传入全部段落；音色不可由工具更换。blocked 时停止，不自动重试。',timeoutMs:190000,
     parameters:{project:{type:'string',required:true},segments:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{

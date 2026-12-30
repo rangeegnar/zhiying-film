@@ -1,6 +1,6 @@
 # 从源码验证与构建
 
-桌面端运行在 Windows，DSH Host 和 OpenMontage 工具运行在 WSL 2 内。请将本仓库克隆到 Windows 本地 NTFS 盘，并从 WSL 的 `/mnt/<盘符>/...` 访问同一目录。以下命令分别在标明的终端、仓库根目录执行。
+桌面端用各平台的 Electron；DSH Host 与 OpenMontage 使用 Linux x64 运行时。Windows 通过 WSL 2 Ubuntu、Linux 本机通过 bubblewrap、macOS 通过 Docker Desktop 运行后端。下面以 Windows + WSL 为例装配三个包。请将本仓库克隆到 Windows 本地 NTFS 盘，并从 WSL 的 `/mnt/<盘符>/...` 访问同一目录。以下命令分别在标明的终端、仓库根目录执行。
 
 ```powershell
 git clone https://github.com/rangeegnar/zhiying-film.git
@@ -55,6 +55,7 @@ export MONTAGE="$HOME/film-deps/OpenMontage"  # 改为已备好依赖的路径
 export DSH_RUNNER="$HOME/film-deps/harness"
 bash tools/runtime.sh
 python3 -I -B tests/gateway_test.py
+python3 -I -B tests/library_test.py
 python3 -I -B host/start.py --test --prepare
 python3 -I -B tools/smoke.py
 python3 -I -B tools/engine-test.py
@@ -79,7 +80,7 @@ pwsh -NoProfile -File tools/electron.ps1
 .\cache\electron\electron.exe app
 ```
 
-首次启动会初始化独立配置。后续修改 `profiles/web` 不会自动覆盖已有设置。Windows 数据目录为 `%APPDATA%\ZhiYingFilm`，WSL 用户目录为 `~/.local/share/zhiying-film/user`，成片和项目在它的 `projects` 下。
+首次启动会初始化独立配置。后续修改 `profiles/web` 不会自动覆盖已有设置。源码版 Windows 数据目录为 `%APPDATA%\ZhiYingFilm`，WSL 用户目录为 `~/.local/share/zhiying-film/user`。未配置资料目录的开发环境使用其中的 `projects`；安装版从安装器写入的 `resources/film-library.txt` 读取项目位置。按 Ctrl+Shift+O 打开实际资料目录。会话的工作区路径和引擎内的挂载路径不是一回事。
 
 ## 4. 真实模型调用（可选）
 
@@ -89,11 +90,28 @@ pwsh -NoProfile -File tools/electron.ps1
 
 ```powershell
 npm ci --prefix tools/vendor --ignore-scripts
-pwsh -NoProfile -File tools/build.ps1 -Label local015
-$setup = (Resolve-Path .\dist\DSH-0.1.5-win-x64-Setup.exe).Path
+pwsh -NoProfile -File tools/build.ps1 -Label local016
+$setup = (Resolve-Path .\dist\DSH-0.1.6-win-x64-Setup.exe).Path
 (Start-Process -FilePath $setup -ArgumentList '--test' -WindowStyle Hidden -Wait -PassThru).ExitCode
 ```
 
-返回 0 表示安装器已在 `dist/install-check` 的独立目录完成校验，不会替换桌面快捷方式。构建脚本从本地前端清单读取图标，不下载或提交图标素材。正式安装需手动运行自建的未签名安装包。安装目录为 `%LOCALAPPDATA%\Programs\ZhiYingFilm\0.1.5`，快捷方式为「DSH」。安装器不会覆盖指向其他程序的同名快捷方式。
+返回 0 表示安装器已在 `dist/install-check` 的独立目录完成校验，不会替换桌面快捷方式。构建脚本从本地前端清单读取图标，不下载或提交图标素材。正式安装需手动运行自建的未签名安装包。默认安装到 `%LOCALAPPDATA%\Programs\DSH Film\0.1.6`，资料默认在“文档/DSH/Projects”。两项都能调整，须选独立的本地目录。快捷方式为「DSH」。
 
 还原时先退出程序，备份项目与配置，移走上述版本目录以及指向它的桌面和开始菜单快捷方式即可。不要删除原 DSH 安装、其他知映版本或 WSL 用户数据。分发前请阅读 [第三方说明](THIRD_PARTY_NOTICES.md)。
+
+## 6. Linux 和 macOS 本地预览包
+
+完成第 2 节后，把官方 Electron 45.8.3 的 `electron-v45.8.3-{linux-x64,darwin-arm64,darwin-x64}.zip` 放入 `cache/`，保留原始压缩包。在 WSL 执行：
+
+```bash
+python3 -IB tools/build-unix.py linux mac
+bash -n tools/Install.command
+bash -n tools/launch-mac.sh
+```
+
+脚本核对 Electron、运行时归档的 SHA-256，输出到 `dist/`，拒绝覆盖已有同名包。可只传入其中一个平台参数。
+
+- Linux x64：使用支持用户及网络命名空间的桌面环境，需 Python 3.11+、PyYAML、bubblewrap 和 Electron 的 GTK 等依赖。用普通用户执行 `sh dist/DSH-0.1.6-linux-x64.run`。有 Zenity 则弹窗选目录，否则在终端输入。也可以传 `--prefix "$HOME/Apps" --projects "$HOME/Documents/DSH/Projects" --no-shortcut`，启动安装子目录下的 `DSH`。
+- macOS：解压后运行 `DSH-Install/Install.command`，选择软件的上级目录和独立项目库。先启动 Docker Desktop 并允许挂载所选路径。首次可能联网拉取 linux/amd64 的 `python:3.11`；Apple Silicon 需要 amd64 模拟。启动所安装的 `DSH Film.app`。运行时与会话位于 Docker 卷 `dsh-film-storage`，不要把删除该卷作为升级步骤。此预览包未签名、未公证；在 Mac 真机测试前不要视为已验证的发行版。
+
+切换库时，请先结束任务。Windows 和 Linux 在首次打开新位置时复制同一用户配置下缺少的 `film-<12 位十六进制>` 项目，不覆盖同名目录；不要手动移除资料库标记。还原时可重新打开原版本，旧项目原件保留，新版新增资料需要单独备份。

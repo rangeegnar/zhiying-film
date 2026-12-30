@@ -44,7 +44,7 @@ module.exports=async({main,app,log,delay,workspace})=>{
  step(await run('JSON.stringify([...document.querySelectorAll("button")].map(b=>b.ariaLabel||b.title).filter(Boolean).slice(0,27))'))
  assert.equal(wc.getURL(),'dsh-app://app/')
  const controls='[contenteditable="true"]'
- const newbtn=await run('Array.from(document.querySelectorAll("button")).find(e=>/mon5.*新建会话|New session in .*mon5/.test(e.ariaLabel))?.ariaLabel')
+ const newbtn=await run('Array.from(document.querySelectorAll("button")).find(e=>/(?:Film|mon5).*新建会话|New session in .*(?:Film|mon5)/.test(e.ariaLabel))?.ariaLabel')
  if(newbtn){await click('button[aria-label="'+newbtn+'"]');await delay(920)}
  await wait(()=>run('!!document.querySelector(\'[contenteditable=true]\')'))
  if((await page()).includes('/film'))await erase()

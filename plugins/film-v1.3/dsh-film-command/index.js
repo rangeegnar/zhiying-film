@@ -50,7 +50,6 @@ export function apply(ctx,config){
       const opts=parse(rawInput)
       if(!opts)return error('视频参数无效，请重新选择。')
       if(!opts.text&&!attachments.length)return error('请填写制作要求或添加附件，再发送 /film。')
-      if(agent.session.header.cwd!=='/home/film/mon5')return error('请在 mon5 工作区使用 /film。')
       if(pending.has(agent)||agent.status==='running'||agent.inbox.nextTurn.length)return error('当前对话正在运行，请等它结束后再开始视频任务。')
       pending.add(agent)
       let armed=false

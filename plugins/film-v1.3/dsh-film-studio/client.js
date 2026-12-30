@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   const R=require('react'),h=R.createElement
   const {Button,Pill,SegmentedControl,Input,Menu,IconChevronDownOutlineRegular,StateDot,DisclosureRow,Modal,IconPlayOutlineRegular,
     IconDownloadOutlineRegular,IconRefreshOutlineRegular,IconStopFillRegular}=require('@deepseek-ai/dsh-client-ui-primitives/client')
-  const ID='dsh-film-studio',KIND='montage-video',ROOT='/home/film/mon5',BASE=ROOT+'/projects'
+  const ID='dsh-film-studio',KIND='montage-video',ROOT=window.dshDesktopBoot?.filmRoot||'',BASE=ROOT+'/projects'
   const MB=1024*1024,MAX=256*MB
   const validId=x=>typeof x==='string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x) && x!=='demos'
   const clock=t=>{const n=Math.max(0,Math.floor(t||0));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
@@ -187,7 +187,17 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         }
       })().catch(()=>{})
     }
-    const list=async path=>ok(await api.list(sid,{path},signal)).entries
+    const list=async path=>{
+      const response=await api.list(sid,{path},signal)
+      if(response?.ok)return response.value.entries
+      // Directory listings are workspace-bound; a Film library can be outside it.
+      // The local desktop endpoint returns only this session's project inventory.
+      if(!path.startsWith(BASE+'/')||location.protocol!=='dsh-app:')return ok(response).entries
+      const query=new URLSearchParams({session:sid,dir:path.slice(BASE.length+1)})
+      const result=await fetch('/zhiying/film-files?'+query,{signal,cache:'no-store'})
+      if(!result.ok)throw Error('project unavailable')
+      return (await result.json()).entries
+    }
     async function stat(path){
       const info=ok(await api.stat(sid,{path},signal))
       if(info.absolutePath!==path||!Number.isSafeInteger(info.bytes)||info.bytes<1)throw new Error('unreadable')
