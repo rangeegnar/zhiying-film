@@ -30,3 +30,12 @@ export function slotReport(segments, windows){
   return {slotCheck:{conflicts,notMeasuredThisCall:missing,
     note:'按最近保存的脚本分段检查，不代表审批。总时长有余量不等于每段均合适。未改动任何内容或时间。'}}
 }
+
+// Track handles belong to a single live Film turn. After a restart the
+// on-disk cache may still exist, but the new turn has not verified it yet.
+export function draftTracks({voice,tracks}){
+  if(!voice)return null
+  if(tracks===undefined)throw new Error('本轮尚未核验配音。请先用 openmontage_voice 提交已确认的脚本分段，复用并核验缓存，再提交预演。不要为此改写镜头参数。')
+  if(!Object.keys(tracks).length)throw new Error('本轮未获得有效配音。检查 openmontage_voice 返回的失败状态，若已阻塞请停止，不自动重试。')
+  return tracks
+}
