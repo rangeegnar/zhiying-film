@@ -150,6 +150,8 @@ def prepare(args):
         source=ROOT/'pipeline_defs'/(flow+'.yaml')
         report['pipeline_manifest']=str(source.relative_to(ROOT)) if source.is_file() else manifest
         report['next_action']='用 read 一轮并行读取 agent_guide、pipeline_manifest 及必读技能文件。first_stage 已含当前导演要求与约束，不重复请求。'
+        if not created:
+            report['scriptWindows']=stagekit.script_windows(p)
         stagekit.fit_packet(report.get('first_stage'),report)
     return report
 

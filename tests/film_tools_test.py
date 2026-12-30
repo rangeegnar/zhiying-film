@@ -17,6 +17,17 @@ if ROOT:
 
 
 class PacketSize(unittest.TestCase):
+    def test_slot_metadata_excludes_dialogue_and_preserves_source(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t)
+            (p/'artifacts').mkdir()
+            self.assertEqual(stagekit.script_windows(p), [])
+            raw=json.dumps({'sections':[dict(id='row1',start_seconds=0.123,end_seconds=1.908,text='private')]})
+            f=p/'artifacts/script.json'
+            f.write_text(raw)
+            self.assertEqual(stagekit.script_windows(p),[dict(id='row1',startMs=120,endMs=1910)])
+            self.assertEqual(raw,f.read_text())
+
     def test_utf8_budget_keeps_json_intact_and_links_large_sources(self):
         stage = dict(guide='需' * 9000, skill='skills/example.md',
                      contracts={'small':{'type':'object'}, 'big':{'enum':['图' * 14500]}})

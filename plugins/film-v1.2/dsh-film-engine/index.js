@@ -1,6 +1,7 @@
 import {speak,voiceTool} from './cloud.js'
 // Session-scoped adapter for the existing local OpenMontage tool provider.
 // No changes to the native profile bundles or to the engine's Python workflow.
+import {slotReport} from './timing.js'
 import {AgentToolRegistry} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js'
 import {apply as collect} from '../../dsh-openmontage/index.js'
 export const name='film-engine'
@@ -49,7 +50,7 @@ export function apply(ctx){
           delete cfg.tracks[seg.id]
           if(seg.file)cfg.tracks[seg.id]={...seg,text:params.segments[i].text.trim()}
         }
-        return out
+        return {...out,...slotReport(out.segments,cfg.windows)}
       }
       if(op==='preview')params.duration=cfg.duration
       if(op==='draft')params.tracks=cfg.voice?cfg.tracks:null
@@ -59,6 +60,10 @@ export function apply(ctx){
         params.format=cfg.format
       }
       const result=await tool.execute(params,exec)
+      if(result?.scriptWindows){
+        cfg.windows=result.scriptWindows
+        delete result.scriptWindows
+      }
       if(op==='prepare'&&result)result.voice=cfg.speech?cfg.speech.model+' / '+cfg.speech.id:'无配音'
       if(['render','review','draft'].includes(op)&&result.video){
         const expected=cfg.format.split('×').map(Number)

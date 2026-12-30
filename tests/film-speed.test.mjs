@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {voiceTiming} from '../plugins/film-v1.2/dsh-film-engine/timing.js'
+import {voiceTiming,slotReport} from '../plugins/film-v1.2/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
 import {filmTextChoice} from '../plugins/film-v1.3/dsh-film-command/saved.js'
 
@@ -71,4 +71,14 @@ test('Film counts retries, spill files and failed checkpoint writes without leak
   assert.deepEqual([x.retries,x.limited,x.transport,x.spills,x.stageErrors,x.errors],[2,1,1,1,1,1])
   assert.equal(x.awaitingApproval,true)
   assert(!JSON.stringify(x).includes('private'))
+})
+
+test('overall spare time does not conceal a single slot overrun or mutate inputs',()=>{
+  const input=Object.freeze([Object.freeze({id:'a',seconds:1.001}),Object.freeze({id:'b',seconds:.5})])
+  const windows=[{id:'a',startMs:0,endMs:1000},{id:'b',startMs:1000,endMs:3000}]
+  assert.ok(voiceTiming(input,3).timing.remainingMs>0)
+  assert.deepEqual(slotReport(input,windows).slotCheck.conflicts,
+    [{id:'a',reason:'overrun',overMs:10,measuredMs:1010,startMs:0,endMs:1000}])
+  assert.deepEqual(slotReport(input.slice(1),windows).slotCheck.notMeasuredThisCall,['a'])
+  assert.deepEqual(slotReport(input,undefined),{})
 })

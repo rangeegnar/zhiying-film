@@ -224,11 +224,29 @@ def completed_packet(root, project, args):
     return result
 
 
+def script_windows(project):
+    """Match the centisecond grid used by the renderer; do not return prose."""
+    from film_artifacts import read
+    raw=read(project/'artifacts/script.json')
+    if not raw:
+        return []
+    try:
+        sections=json.loads(raw)['sections']
+        if not isinstance(sections,list) or not 1 <= len(sections) <= 64:
+            return []
+        return [dict(id=s['id'],startMs=10*round(s['start_seconds']*100),
+                     endMs=10*round(s['end_seconds']*100)) for s in sections]
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return []
+
+
 def persist(root, project, args, patch):
     """Optional single-round save and review. Never choose approval on behalf of a user."""
     from film_artifacts import save
     from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS
     result = save(project,args,patch)
+    if result.get('saved') and args.get('artifact')=='script':
+        result['scriptWindows']=script_windows(project)
     if not result.get('saved') or not args.get('review'):
         return result
     stage = next((k for k,v in CANONICAL_STAGE_ARTIFACTS.items() if v==args['artifact']), None)
