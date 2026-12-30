@@ -2,15 +2,16 @@ param([string]$Label='candidate')
 $ErrorActionPreference='Stop'
 if($Label -notmatch '^[a-z0-9_-]+$'){throw 'Label'}
 Set-Location (Split-Path $PSScriptRoot)
+New-Item -ItemType Directory -Force build,dist |Out-Null
+& "$PSScriptRoot/stock-icon.ps1"
 $base=(Get-Location).Path
 $root="$base\build\$Label";if(Test-Path $root){throw 'New label required'}
-New-Item -ItemType Directory -Force build,dist |Out-Null
 mkdir $root|Out-Null
 Copy-Item cache/electron/* -Destination $root -Recurse
-Rename-Item "$root\electron.exe" ZhiYing.exe
+Rename-Item "$root\electron.exe" DeepSeekHarness.exe
 Remove-Item -LiteralPath "$root\resources\default_app.asar"
-$bin="$root\ZhiYing.exe"
-& tools/vendor/node_modules/rcedit/bin/rcedit-x64.exe $bin --set-version-string ProductName 知映 --set-version-string FileDescription 知映 --set-version-string CompanyName 知映 --set-version-string InternalName ZhiYing --set-version-string OriginalFilename ZhiYing.exe --set-product-version 0.1.2.0 --set-file-version 0.1.2.0
+$bin="$root\DeepSeekHarness.exe"
+& tools/vendor/node_modules/rcedit/bin/rcedit-x64.exe $bin --set-version-string ProductName "DeepSeek Harness" --set-version-string FileDescription "DeepSeek Harness" --set-version-string CompanyName "Local Film integration" --set-version-string InternalName DeepSeekHarness --set-icon build/dsh-stock.ico --set-version-string OriginalFilename DeepSeekHarness.exe --set-product-version 0.1.5.0 --set-file-version 0.1.5.0
 if ($LASTEXITCODE) {throw "resource editor $LASTEXITCODE"}
 Copy-Item app,host -Destination "$root\resources" -Recurse
 mkdir "$root\resources\build" |Out-Null
@@ -26,7 +27,7 @@ Copy-Item THIRD_PARTY_NOTICES.md "$root\"
 $manifest=Get-ChildItem $root -File -Recurse|Sort-Object FullName|ForEach-Object{(Get-FileHash -LiteralPath $_.FullName).Hash.ToLower()+'  '+[io.path]::GetRelativePath($root,$_.FullName)}
 Set-Content -LiteralPath "$root\install.sha256" -Value $manifest -Encoding utf8NoBOM
 $csc='C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /out:build\setup-stub.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll tools\Setup.cs
+& $csc /nologo /codepage:65001 /target:winexe /win32icon:build\dsh-stock.ico /platform:x64 /optimize+ /out:build\setup-stub.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll tools\Setup.cs
 if($LASTEXITCODE){throw 'compile'}
 $zip="$base\build\$Label.zip"
 $stream=[IO.File]::Create($zip)
@@ -38,7 +39,7 @@ try{
     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arc,$f.FullName,$p,$method)|Out-Null
   }
 }finally{$arc.Dispose();$stream.Dispose()}
-$exe="$base\dist\ZhiYing-0.1.2-win-x64-Setup.exe"
+$exe="$base\dist\DSH-0.1.5-win-x64-Setup.exe"
 if(Test-Path $exe){throw 'Save previous installer first'}
 $out=[IO.File]::Open($exe,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
 try{

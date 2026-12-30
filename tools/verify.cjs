@@ -2,6 +2,7 @@ const assert=require('node:assert/strict'),fs=require('fs'),path=require('path')
 module.exports=async({main,app,log,delay,workspace})=>{
  const wc=main.webContents
  fs.mkdirSync(path.resolve(__dirname,'../checks'),{recursive:true})
+ wc.setBackgroundThrottling(false)
  const step=(s)=>{log('TEST '+s);fs.appendFileSync(path.resolve(__dirname,'../checks/ui.log'),s+'\n')}
  const run=s=>wc.executeJavaScript(s,true)
  const erase=async(value=' ' )=>{
@@ -14,8 +15,30 @@ module.exports=async({main,app,log,delay,workspace})=>{
  const click=async selector=>{const ok=await run('(()=>{let el=document.querySelector('+JSON.stringify(selector)+');if(!el)return false;el.click();return true})()');if(!ok)throw Error('not found '+selector);await delay(480)}
  const press=async text=>{const ok=await run('(()=>{const el=Array.from(document.querySelectorAll("button,[role=menuitem],[role=option],span")).filter(e=>e.innerText?.trim()==='+JSON.stringify(text)+'&&e.getBoundingClientRect().width).at(-1);if(!el)return false;el.click();return true})()');assert(ok,text);await delay(420)}
  try{
- await delay(5100)
- await wait(async()=>!(await run('!!document.querySelector("[data-playing=ecnu-zhiying]")')),16000)
+ assert.equal(app.getName(),'DeepSeek Harness')
+ assert.equal(main.getTitle(),'DeepSeek Harness')
+ const menu=require('electron').Menu.getApplicationMenu()
+ assert.equal(menu.items[0].label,'DeepSeek Harness')
+ const actions=menu.items.flatMap(m=>m.submenu.items).filter(m=>m.type!=='separator')
+ const shortcuts=actions.map(m=>m.accelerator||m.role).filter(Boolean)
+ step('MENU visible='+main.isMenuBarVisible()+' autoHide='+main.isMenuBarAutoHide()+' shortcuts='+shortcuts.join(','))
+ assert.equal(main.isMenuBarVisible(),false,'Top menu still visible')
+ for(const binding of ['Ctrl+Shift+O','Alt+F4','Ctrl+R','undo','redo','copy','paste','cut','selectall','zoomin','zoomout','resetzoom','togglefullscreen']){
+   assert(actions.some(m=>[m.accelerator,m.role].some(k=>k?.toLowerCase()===binding.toLowerCase())),binding)
+ }
+ wc.sendInputEvent({type:'keyDown',keyCode:'Alt',modifiers:['alt']})
+ wc.sendInputEvent({type:'keyUp',keyCode:'Alt'})
+ await delay(180)
+ assert(!main.isMenuBarVisible())
+ step('PASS menu hidden; Alt does not reveal it; accelerator and editing roles retained')
+ assert(!menu.items.flatMap(m=>[m,...m.submenu.items]).some(m=>m.label.includes('知映')))
+ step('PASS stock name and native menu')
+ for(let i=0;i<51;i++){
+  const custom=await run('!!document.querySelector("[data-playing=ecnu-zhiying],[data-brand=zhiying]")')
+  assert(!custom,'Unexpected branded intro')
+  await delay(100)
+ }
+ step('PASS no ECNU or custom splash throughout startup')
  step('Start '+wc.getURL()+' '+(await page()).slice(0,170).replaceAll('\n','|'))
  await photo('home')
  step(await run('JSON.stringify([...document.querySelectorAll("button")].map(b=>b.ariaLabel||b.title).filter(Boolean).slice(0,27))'))
@@ -29,6 +52,7 @@ module.exports=async({main,app,log,delay,workspace})=>{
  assert(!(await run('!!document.querySelector("[data-brand=zhiying]")')))
  assert(!(await page()).includes('知映 · mon5'))
  assert(/探索未至之境|Into the Unknown/.test(await page()))
+ assert(!(await page()).includes('知映'))
  step('PASS stock DSH landing page; no custom brand')
  await run('document.querySelector(\'[contenteditable=true]\').focus()')
  await erase('/film');await delay(1100)
@@ -41,6 +65,15 @@ module.exports=async({main,app,log,delay,workspace})=>{
  await photo('film')
  assert(await run('document.querySelectorAll("button[inert][aria-disabled=true]").length>=2'))
  step('PASS native send and model are locked')
+ const effort='button[aria-label^="推理等级：自动开启"]'
+ await wait(()=>run('!!document.querySelector('+JSON.stringify(effort)+')'))
+ await click(effort)
+ await wait(async()=> (await page()).split('提交制作').at(-1).includes('High'))
+ await delay(640)
+ await photo('reasoning')
+ await press('High')
+ assert(await run('!!document.querySelector(\'button[aria-label="推理等级：High"]\')'))
+ step('PASS /film automatic reasoning and model effort menu')
  const speech='button[aria-label^="语音模型："]'
  assert(await run('!!document.querySelector("button[aria-label*=无配音]")'))
  step('voice: '+await run('document.querySelector('+JSON.stringify(speech)+')?.ariaLabel'))
@@ -73,6 +106,7 @@ module.exports=async({main,app,log,delay,workspace})=>{
    assert((await page()).includes('2 个附件'))
    step('PASS Image and Office attachments')
  }
+ assert(!main.isMenuBarVisible())
  step('PASS VERIFY')
  }catch(e){step('FAILED '+e.message);await photo('failure');process.exitCode=1}
  finally{app.quit()}

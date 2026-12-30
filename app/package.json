@@ -1,1 +1,8 @@
-{"name":"zhiying","productName":"知映","version":"0.1.2","description":"本地视频创作工作台","private":true,"main":"main.cjs"}
+{
+  "name": "dsh-film-desktop",
+  "productName": "DeepSeek Harness",
+  "version": "0.1.5",
+  "description": "DeepSeek Harness · 本地集成版",
+  "private": true,
+  "main": "main.cjs"
+}

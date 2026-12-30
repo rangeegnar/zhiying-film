@@ -45,7 +45,7 @@ export function joinModels(groups,profiles,saved){
    if(voices.has(key)||isSpeech(model,name)){
     voices.set(key,{...row,voices:voices.get(key)?.voices||[]})
    }else if(forText(provider,model,[],name)){
-    texts.push({...row,disabled:!native.has(model)})
+    texts.push({...row,disabled:!native.has(model),reasoning:native.get(model)?.reasoning})
    }
   }
  }
@@ -61,4 +61,29 @@ export function resolveSpeech(models,value){
  const active=matches.length===1?matches[0]:null
  const voice=active?.voices.find(v=>v.id===id)
  return {active,voice,id,valid:!!active&&cleanId(id)&&(!active.voices.length||!!voice)}
+}
+// Keep the menu, draft and host on DSH's level IDs. The adapter owns wire values.
+export function effortPlan(reasoning,mode,current){
+ const levels=new Map()
+ for(const item of reasoning?.efforts||[]){
+  if(!cleanId(item?.id))continue
+  const id=item.id
+  const label=id==='off'?'关闭':cleanId(item.name)?item.name:id
+  levels.set(id,{id:'推理/'+encodeURIComponent(id),label,level:id})
+ }
+ const enabled=id=>id!=='off'&&levels.has(id)
+ const auto=[current,reasoning?.defaultEffort,...levels.keys()].find(enabled)
+ const options=[...levels.values()]
+ const items=auto?[{id:'自动推理',label:'自动开启（'+levels.get(auto).label+'）',level:auto},...options]:options
+ // Older drafts used the unchecked switch to request session inheritance.
+ if(mode==='跟随会话'){
+  const inherited=levels.has(current)?current:reasoning?.defaultEffort
+  items.push({id:mode,label:'跟随会话',level:levels.has(inherited)?inherited:undefined})
+ }
+ const selected=items.find(row=>row.id===mode)
+ const valid=!!selected||(!auto&&mode==='自动推理')
+ const effective=selected?.level
+ return {items,valid,effective,enabled:!!auto,
+  label:selected?.label||(valid?'模型未提供推理等级':'请重新选择推理等级'),
+  display:levels.get(effective)?.label||'模型默认'}
 }

@@ -38,6 +38,11 @@
               xhigh: xhigh
           - id: ecnu-max
             name: ecnu-max
+            reasoningEfforts:
+              off: null
+              low: low
+              high: high
+              max: max
 - id: film-command-v13
   config:
     speechModels:

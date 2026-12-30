@@ -4,9 +4,9 @@
 
 | 依赖 | 本地验证基线 | 关系 |
 | --- | --- | --- |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 0.4.0-rc.1 · MIT · © 2026 DeepSeek | 使用原前端和插件接口。模型与产品标识不在本项目授权范围内。 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 0.4.0-rc.1 · MIT · © 2026 DeepSeek | 使用原前端和插件接口；桌面构建从本地前端读取图标，仓库不附带图标文件。模型与产品标识不在本项目授权范围内。 |
 | [OpenMontage](https://github.com/OpenMontageInc/OpenMontage/tree/cdf36a075870201b164c1d865c00dbf7243c9ac0) | cdf36a0 · GNU AGPL v3 | 由工具进程调用。plugins/dsh-openmontage 是本项目的适配器，不是上游引擎。 |
-| [Electron](https://github.com/electron/electron/releases/tag/v45.8.3) | 45.8.3 | 使用其原始图标、LICENSE 和 LICENSES.chromium.html。 |
+| [Electron](https://github.com/electron/electron/releases/tag/v45.8.3) | 45.8.3 | 保留其 LICENSE 和 LICENSES.chromium.html。 |
 | [Node.js](https://nodejs.org/) / [Python](https://www.python.org/) | 24.22.3 / 3.11.18 | 运行时。 |
 | [rcedit](https://github.com/electron/rcedit) | 5.0.2 | 仅在构建时改写 Windows 程序的产品信息。 |
 

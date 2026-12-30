@@ -3,7 +3,7 @@
 window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   'use strict'
   const R=require('react'),h=R.createElement
-  const {Button,Pill,SegmentedControl,Switch,Input,Menu,IconChevronDownOutlineRegular,StateDot,DisclosureRow,Modal,IconPlayOutlineRegular,
+  const {Button,Pill,SegmentedControl,Input,Menu,IconChevronDownOutlineRegular,StateDot,DisclosureRow,Modal,IconPlayOutlineRegular,
     IconDownloadOutlineRegular,IconRefreshOutlineRegular,IconStopFillRegular}=require('@deepseek-ai/dsh-client-ui-primitives/client')
   const ID='dsh-film-studio',KIND='montage-video',ROOT='/home/film/mon5',BASE=ROOT+'/projects'
   const MB=1024*1024,MAX=256*MB
@@ -479,7 +479,7 @@ function joinModels(groups,profiles,saved){
    if(voices.has(key)||isSpeech(model,name)){
     voices.set(key,{...row,voices:voices.get(key)?.voices||[]})
    }else if(forText(provider,model,[],name)){
-    texts.push({...row,disabled:!native.has(model)})
+    texts.push({...row,disabled:!native.has(model),reasoning:native.get(model)?.reasoning})
    }
   }
  }
@@ -495,6 +495,31 @@ function resolveSpeech(models,value){
  const active=matches.length===1?matches[0]:null
  const voice=active?.voices.find(v=>v.id===id)
  return {active,voice,id,valid:!!active&&cleanId(id)&&(!active.voices.length||!!voice)}
+}
+// Keep the menu, draft and host on DSH's level IDs. The adapter owns wire values.
+function effortPlan(reasoning,mode,current){
+ const levels=new Map()
+ for(const item of reasoning?.efforts||[]){
+  if(!cleanId(item?.id))continue
+  const id=item.id
+  const label=id==='off'?'关闭':cleanId(item.name)?item.name:id
+  levels.set(id,{id:'推理/'+encodeURIComponent(id),label,level:id})
+ }
+ const enabled=id=>id!=='off'&&levels.has(id)
+ const auto=[current,reasoning?.defaultEffort,...levels.keys()].find(enabled)
+ const options=[...levels.values()]
+ const items=auto?[{id:'自动推理',label:'自动开启（'+levels.get(auto).label+'）',level:auto},...options]:options
+ // Older drafts used the unchecked switch to request session inheritance.
+ if(mode==='跟随会话'){
+  const inherited=levels.has(current)?current:reasoning?.defaultEffort
+  items.push({id:mode,label:'跟随会话',level:levels.has(inherited)?inherited:undefined})
+ }
+ const selected=items.find(row=>row.id===mode)
+ const valid=!!selected||(!auto&&mode==='自动推理')
+ const effective=selected?.level
+ return {items,valid,effective,enabled:!!auto,
+  label:selected?.label||(valid?'模型未提供推理等级':'请重新选择推理等级'),
+  display:levels.get(effective)?.label||'模型默认'}
 }
   const savedModels=view=>view?.namespaces.find(x=>x.ns===speechNs)?.value?.speechModels??[]
   const configured=view=>view?.namespaces.find(x=>x.ns==='llm-pi-ai')?.value?.providers??{}
@@ -611,6 +636,21 @@ function resolveSpeech(models,value){
       h(Menu,{open,onClose:()=>toggle(false),items,maxVisibleRows:10,portal:true,align:'end',selection:'check',selectedId:value||'auto',onSelect:choose,
         anchor:modelCard('文本模型',label,IconNewChatOutlineRegular,open,locked,()=>{if(!open)refresh();toggle(!open)})}))
   }
+  function EffortPicker({plan,value,locked,refresh,put}){
+    const [open,toggle]=R.useState(false)
+    const disabled=locked||!plan.enabled
+    const close=()=>toggle(false)
+    return field('推理等级',h(Menu,{open:open&&!disabled,onClose:close,items:plan.items,portal:true,align:'start',
+      selection:'check',selectedId:value,minWidthFromAnchor:true,maxVisibleRows:9,
+      onSelect:id=>{
+        close()
+        if(!disabled&&plan.items.some(item=>item.id===id))put(5,id)
+      },
+      anchor:h(Button,{variant:'outline',disabled,style:{width:'100%',justifyContent:'space-between',padding:'0 12px'},
+        'aria-label':'推理等级：'+plan.label,'aria-expanded':open&&!disabled,
+        onClick:()=>{if(!open)refresh();toggle(!open)}},
+        h('span',{style:truncate},plan.label),h(IconChevronDownOutlineRegular,{size:14}))}))
+  }
   const filming=d=>/^\/film(?:\s|$)/u.test(d.draft)
   function useNative(store){
     return R.useSyncExternalStore(f=>store.subscribe(f),()=>store.getSnapshot())
@@ -629,12 +669,15 @@ function resolveSpeech(models,value){
     const entries=texts.map(e=>({...e,id:modelKey(e.provider,e.model)}))
     const v=read(draft.draft).values
     const current=selection.pending||selection.current
-    const target=v[6]||(current&&modelKey(current.provider,current.model))
-    const textOK=entries.some(e=>!e.disabled&&e.id===target)
+    const activeId=current&&modelKey(current.provider,current.model)
+    const target=v[6]||activeId
+    const selected=entries.find(e=>!e.disabled&&e.id===target)
+    const effort=effortPlan(selected?.reasoning,v[5],target===activeId?current?.reasoningEffort:undefined)
     const voiceOK=resolveSpeech(models,v[4]).valid
     const waiting=snapshot.status==='loading'||selection.status==='loading'
     const issue=failure||snapshot.error||selection.error?'模型设置读取失败，请重新打开下拉框。':
-      !textOK?'请在设置中启用文本模型并重新选择。':!voiceOK?'请重新选择语音模型和音色，或选择无配音。':''
+      !selected?'请在设置中启用文本模型并重新选择。':
+      !effort.valid?'推理等级已变更，请重新选择或恢复默认。':!voiceOK?'请重新选择语音模型和音色，或选择无配音。':''
     const canSubmit=!waiting&&!issue&&!!view
     const [entry,typing]=R.useState(null)
     const duration=entry??v[0].slice(0,-1)
@@ -654,6 +697,11 @@ function resolveSpeech(models,value){
     function put(i,x){
       const next=read(shell.draftSnapshot.text).values.slice()
       if(i===6&&!x)next.length=6;else next[i]=x
+      if(i===6){
+        const id=x||activeId
+        const model=entries.find(e=>e.id===id&&!e.disabled)
+        if(!effortPlan(model?.reasoning,next[5]).valid)next[5]=defaults[5]
+      }
       if(i===0)typing(null)
       sync(next)
     }
@@ -676,9 +724,7 @@ function resolveSpeech(models,value){
                 disabled:waiting||locked,icon:icon(IconRefreshOutlineRegular),onClick:refresh})),
             h(Speech,{models,value:v[4],put,locked:busy,refresh},
               h(TextModel,{entries,selection,refresh,locked:busy,value:v[6],onChange:x=>put(6,x)})),
-            h('div',{style:align},
-              h('div',null,h('span',{style:{color:primary}},'自动开启推理'),note(v[6]?'文本模型仅用于本次制作':'文本模型跟随当前会话')),
-              h(Switch,{label:'自动开启推理',checked:v[5]==='自动推理',onChange:b=>put(5,b?'自动推理':'跟随会话')}))),
+            h(EffortPicker,{key:target,plan:effort,value:v[5],locked:busy,refresh,put})),
           h('div',{style:group},
             caption('画面规格'),
             field('视频时长',h('div',{style:{...row,gap:10}},
@@ -702,7 +748,7 @@ function resolveSpeech(models,value){
   function ParameterRecord({info}){
     const [open,toggle]=R.useState(false)
     const voice=info[6]==='无配音'?'':info[11]||info[6]
-    const effort=({low:'低推理',high:'高推理',medium:'中推理',off:'推理关闭',xhigh:'最高推理'})[info[8]]||info[8]
+    const effort=info[8]
     const fields=[['文本模型',info[7]],['推理',effort],['视频时长',info[0]],['画面宽高比',info[1]],['输出分辨率',info[2]+' px · '+info[3]+' · MP4'],['视觉主题',info[4]],['配色方案',info[5]],['语音模型',voice?[info[12],info[10],voice].filter(Boolean).join(' · '):info[6]]]
     return h(DisclosureRow,{title:'视频参数',open,expandable:true,expandOnRowClick:true,onToggle:()=>toggle(x=>!x),
       headerAccessory:h('span',{style:style.note},[info[0],info[1],info[7]].join(' · '))},

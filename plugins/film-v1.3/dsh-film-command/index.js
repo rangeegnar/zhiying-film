@@ -1,6 +1,6 @@
 import {speechRoute} from './providers.js'
 import z from '/opt/run/node_modules/@deepseek-ai/schemastery/lib/index.mjs'
-import {forText,validSpeech} from './saved.js'
+import {forText,validSpeech,effortPlan} from './saved.js'
 const voice=z.object({id:z.string().required(),name:z.string().required()})
 const speech=z.object({provider:z.string().required(),model:z.string().required(),voices:z.array(voice).required()})
 export const Config=z.object({speechModels:z.array(speech).default([]).volatile()})
@@ -38,7 +38,7 @@ function parse(raw){
   }
   if(!/^[1-9]\d{0,2}s$/.test(s)||Number(s.slice(0,-1))>300||Number(s.slice(0,-1))<5||
     !Object.hasOwn(ratios,ratio)||!themes.includes(theme)||!colors.includes(color)||
-    !['自动推理','跟随会话'].includes(think))return
+    !(think==='自动推理'||think==='跟随会话'||think.startsWith('推理/')))return
   return {route,text:v?text.slice(v[0].length).trim():text,seconds:parseInt(s,10),ratio,theme,color,routeParts,voice:routeParts.at(-1)||'',think}
 }
 export function apply(ctx,config){
@@ -78,14 +78,13 @@ export function apply(ctx,config){
         const info=await ctx.llm.resolveModelInfo(choice.provider,choice.model,signal)
         if(attachments.some(a=>a.type==='image')&&info.inputModalities&&!info.inputModalities.includes('image'))
           return error('当前模型不支持图片，请在视频参数中选择支持图片的模型。')
-        const attempts=info.reasoning?.efforts?.map(e=>e.id)||[]
-        const base=different?{...choice,...(attempts.includes(prior.reasoningEffort)?{reasoningEffort:prior.reasoningEffort}:{})}:prior
-        const effort=opts.think==='自动推理'&&(!base.reasoningEffort||base.reasoningEffort==='off')?
-          ['medium','low','high','xhigh'].find(e=>attempts.includes(e)):undefined
-        const changed=effort?{...base,reasoningEffort:effort}:different?base:null
+        const plan=effortPlan(info.reasoning,opts.think,different?undefined:prior.reasoningEffort)
+        if(!plan.valid)return error('所选推理等级已不在当前模型的设置中，请重新选择。')
+        const changed=different||plan.effective!==prior.reasoningEffort?
+          {provider:choice.provider,model:choice.model,...(plan.effective?{reasoningEffort:plan.effective}:{})}:null
         if(changed)await ctx.llm.resolveCallConfig(changed)
         const id='film-'+randomBytes(6).toString('hex'),format=ratios[opts.ratio]
-        const summary=[opts.seconds+'s',opts.ratio,format,'30 fps',opts.theme,opts.color,opts.voice||'无配音',choice.model,(changed||prior).reasoningEffort||'默认推理',String(attachments.length),...(opts.speech?[opts.speech.model,opts.speech.label,opts.speech.provider]:[])].join(' · ')
+        const summary=[opts.seconds+'s',opts.ratio,format,'30 fps',opts.theme,opts.color,opts.voice||'无配音',choice.model,plan.display,String(attachments.length),...(opts.speech?[opts.speech.model,opts.speech.label,opts.speech.provider]:[])].join(' · ')
         const text=[
           opts.text||'请根据本次附件制作视频。',
           '用 OpenMontage 制作 '+opts.seconds+' 秒视频，'+opts.ratio+'（'+format+'），30 fps，主题'+styles[themes.indexOf(opts.theme)]+'，'+opts.color+'，'+

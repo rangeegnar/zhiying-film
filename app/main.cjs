@@ -6,10 +6,9 @@ const readline=require('node:readline')
 const qa=!app.isPackaged&&process.argv.includes('--verify-zhiying')
 const product=path.resolve(__dirname,'..'),front=path.join(product,'build','frontend')
 const baseURL='dsh-app://app/'
-const name='知映'
+const name=app.getName()
 let workspace
 const store=path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA':'ZhiYingFilm')
-app.setName(name)
 app.setPath('userData',store)
 app.setAppUserModelId('cn.zhiying.Film')
 app.commandLine.appendSwitch('lang','zh-CN')
@@ -28,7 +27,7 @@ function fail(message){
   ending=true
   if(qa)process.exitCode=1
   log('ERROR '+message)
-  if(!qa)dialog.showErrorBox('知映 · 未能启动',message+'\n请确认 WSL Ubuntu 可以启动，或查看：\n'+logfile)
+  if(!qa)dialog.showErrorBox('DeepSeek Harness · 未能启动',message+'\n请确认 WSL Ubuntu 可以启动，或查看：\n'+logfile)
   app.quit()
 }
 const stages={runtime:'首次启动 · 正在准备 DSH',engine:'首次启动 · 正在准备渲染环境',plugins:'正在装载 Film 1.3',montage:'正在准备 OpenMontage',host:'正在打开本地工作区'}
@@ -36,7 +35,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms))
 async function launchHost(){
   const wsl=path.join(process.env.SystemRoot,'System32','wsl.exe')
   const linuxPath='/mnt/'+product[0].toLowerCase()+product.slice(2).replaceAll('\\','/')
-  if(!/^[a-z]:\\/i.test(product))throw Error('请将知映安装到本地磁盘')
+  if(!/^[a-z]:\\/i.test(product))throw Error('请将应用安装到本地磁盘')
   return new Promise((resolve,reject)=>{
     child=spawn(wsl,['-d','Ubuntu','--cd',linuxPath,'--exec','/usr/bin/python3','-I','-B','-u','host/start.py',...(qa?['--test']:[])],
        {windowsHide:true,stdio:['pipe','pipe','pipe']})
@@ -46,7 +45,7 @@ async function launchHost(){
     child.on('exit',(code)=>{
       clearTimeout(timer);log('Host exited '+code);child=null
       if(quitting)app.quit()
-      else fail('知映工作区未能保持运行。')
+      else fail('工作区未能保持运行。')
     })
     readline.createInterface({input:child.stderr}).on('line',s=>{
       if(!s.includes('\u0000')&&!/token|cookie|authorization|secret|https?:|[Kk][Ee][Yy]=/i.test(s))log('Host '+s)
@@ -115,11 +114,11 @@ async function route(req){
 function owns(event){return main&&!main.isDestroyed()&&event.sender===main.webContents&&event.senderFrame===main.webContents.mainFrame&&trusted(event.senderFrame.url)}
 function menu(){
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {label:'知映',submenu:[
-      {label:'关于知映',click:()=>dialog.showMessageBox(main,{title:'关于知映',message:'知映  '+app.getVersion(),detail:'本地视频创作工作台\nDeepSeek Harness 0.4.0-rc.1  ·  Film 1.3\nOpenMontage  ·  Ubuntu / WSL 2',buttons:['好']})},
+    {label:name,submenu:[
+      {label:'关于 DeepSeek Harness',click:()=>dialog.showMessageBox(main,{title:'关于 DeepSeek Harness',message:name,detail:'DeepSeek Harness 0.4.0-rc.1\nFilm 1.3  ·  OpenMontage  ·  WSL 2\n本地集成版 '+app.getVersion()+'（非官方发行）',buttons:['好']})},
       {label:'打开成片目录',accelerator:'Ctrl+Shift+O',click:()=>workspace&&shell.openPath(workspace+'\\projects')},
       {label:'打开运行日志',click:()=>shell.showItemInFolder(logfile)},{type:'separator'},
-      {label:'退出知映',accelerator:'Alt+F4',click:()=>main.close()}]},
+      {label:'退出 DeepSeek Harness',accelerator:'Alt+F4',click:()=>main.close()}]},
     {label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]},
     {label:'视图',submenu:[{label:'重新加载',accelerator:'Ctrl+R',click:()=>{if(started)main.reload()}},{role:'resetZoom',label:'实际大小'},{role:'zoomIn',label:'放大'},{role:'zoomOut',label:'缩小'},{role:'togglefullscreen',label:'全屏'}]}
   ]))
@@ -145,9 +144,14 @@ async function run(){
   ipcMain.handle('zy:ready',e=>{if(!owns(e))throw Error('Not the desktop frame');return boot})
   ipcMain.handle('zy:failed',(e,reason)=>{if(owns(e)){log('boot failure '+reason);fail('工作区插件初始化失败。')}})
   menu()
-  main=new BrowserWindow({show:false,title:name,width:1460,height:946,minWidth:960,minHeight:660,
+  main=new BrowserWindow({show:false,title:name,icon:path.join(front,'icon-192.png'),width:1460,height:946,minWidth:960,minHeight:660,
     webPreferences:{session:ses,sandbox:true,nodeIntegration:false,contextIsolation:true,webSecurity:true,
       preload:path.join(__dirname,'preload.cjs'),spellcheck:false,backgroundThrottling:!qa}})
+  // Hide the native bar, not the menu: keep its edit roles and app shortcuts.
+  // Leave autoHide off so pressing Alt does not toggle the bar back on.
+  const hideMenuBar=()=>main.setMenuBarVisibility(false)
+  hideMenuBar()
+  main.on('leave-full-screen',hideMenuBar)
   main.on('page-title-updated',e=>e.preventDefault())
   main.webContents.on('will-navigate',(event,target)=>{if(!trusted(target))event.preventDefault()})
   main.webContents.setWindowOpenHandler(({url})=>{
@@ -162,7 +166,7 @@ async function run(){
   if(qa)main.webContents.on('console-message',d=>{if(d.level==='error'||d.level==='warning')log(d.message)})
   main.on('close',e=>{
     if(!quitting&&!ending&&started&&!qa){
-      const answer=dialog.showMessageBoxSync(main,{type:'question',message:'退出知映？',detail:'正在制作的任务会中断，已保存的文件会保留。',buttons:['取消','退出'],defaultId:0,cancelId:0})
+      const answer=dialog.showMessageBoxSync(main,{type:'question',message:'退出 DeepSeek Harness？',detail:'正在制作的任务会中断，已保存的文件会保留。',buttons:['取消','退出'],defaultId:0,cancelId:0})
       if(answer===0){e.preventDefault();return}
     }
     quitting=true
