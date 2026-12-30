@@ -1,4 +1,5 @@
-// DSH right-pane extension. Only a durable /film command starts a task.
+// DSH right-pane extension. Only /film creates a project. Project-scoped
+// operations can start another production pass without another slash command.
 // No private DOM access, page patch, custom server, or reasoning text.
 window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   'use strict'
@@ -61,15 +62,70 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   }
 
   const keys=['research_brief','proposal_packet','script','scene_plan','asset_manifest','edit_decisions','render_report','final_review']
+  // Workspace versions are opaque, not timestamps. Directory listing order is
+  // also unspecified. Compare numbered siblings without the .mp4 extension.
+  const natural=new Intl.Collator('en',{numeric:true,sensitivity:'base'})
+  function versionOf(name){
+    const stem=name.replace(/\.mp4$/i,'')
+    const suffix=stem.match(/^(.*?)[_. -]v(\d+)$/i)
+    return [suffix?.[1]||stem,suffix?Number(suffix[2]):1]
+  }
+  function outputName(id,path){
+    if(typeof path!=='string')return ''
+    const name=path.split('/').at(-1),relative='projects/'+id+'/renders/'+name
+    return video(name)&&(path===relative||path===ROOT+'/'+relative||path===name)?name:''
+  }
+  function toolArgs(d){
+    try{return (typeof d.arguments==='string'?JSON.parse(d.arguments):d.arguments)||{}}catch{return {}}
+  }
+  // Do not infer intent from chat text. Only bind to an existing task in this
+  // session, and only for film work. Ordinary read-only questions stay idle.
+  function filmTarget(d,args,history){
+    if(/^openmontage_(prepare|voice|render|review)$/.test(d.name)){
+      const job=history.get(args.project)
+      if(d.name==='openmontage_review'&&job?.status!=='running')return
+      return job
+    }
+    if(d.name==='present'){
+      if(!Array.isArray(args.files))return
+      return [...history.values()].find(job=>args.files.some(f=>{
+        const name=typeof f?.path==='string'&&f.path.includes('/')&&outputName(job.id,f.path)
+        return name&&(job.status==='running'||name!==job.output)
+      }))
+    }
+    const shell=d.name==='bash'
+    if(!shell&&!['write','edit'].includes(d.name))return
+    const path=shell?args.command:args.path||args.file_path
+    if(typeof path!=='string')return
+    const ids=path.matchAll(/(?:^|[\s/'"=])projects\/(film-[a-f0-9]{12})(?=\/|[\s'"]|$)/g)
+    for(const [,id] of ids){
+      if(!history.has(id))continue
+      if(shell?!/(?:\bbuild_hf\w*\.py\b|\bhyperframes\s+render\b|\bffmpeg\b[^\n]*\brenders\/|(?:\b(?:cp|mv|tee|sed\s+-i)\b|>)[^\n]*(?:\bhyperframes\/|\brenders\/|\bartifacts\/))/.test(path)
+              :!/(?:\/hyperframes\/|\/artifacts\/|\/renders\/|\/scripts\/build|\/assets\/)/.test(path))continue
+      return history.get(id)
+    }
+  }
+  function roundState(start){
+    return {start,end:0,status:'running',steps:{},issues:[],checked:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
+  }
   // Projection from Session events. Never inspect user prompts, assistant chunks or internal traces.
   function connect(ctx,sid,isSelected){
     const api=ctx.remote.workspaceFiles,signalOwner=new AbortController(),signal=signalOwner.signal
     const subs=new Set(),watches=new Map(),blobs=new Map(),history=new Map(),calls=new Map(),docsCache=new Map()
     let state={sid,activity:[],items:[],audio:[],docs:{},versions:[],status:'none',id:'',active:'',pending:''}
     let ended=false,stop,latest=-1,selectedJob='',timer,busy=false,rerun=false,checkLater,stale=0
+    let turnStart=0,turnProject='',scanned=false,verifyLater=0
     const storage='dsh-film-v1:'+sid
+    // Per-Session library. Never discover projects by scanning the shared workspace.
+    const cards=new Map()
+    let source,firstSeen=Infinity,requested=false,loading=false,projecting=false,preferred=''
+    function catalog(){
+      return [...history.values()].reverse().map(j=>({
+        id:j.id,created:j.created||j.start,status:j.status,output:j.output,...cards.get(j.id)
+      }))
+    }
     const patch=data=>{
-      if(ended)return
+      if(ended||projecting)return
       state={...state,...data};for(const fn of subs)fn()
     }
     function schedule(ms=100){
@@ -84,7 +140,8 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     }
     function remember(){
       try{
-        const list=[...history.values()].slice(-16).map(({id,detail,start,end,status,pages,steps,issues,checked})=>({id,detail,start,end,status,pages,steps,issues,checked}))
+        // Only a warm-start hint. The authoritative index is the native event log.
+        const list=[...history.values()].map(({activity,tool,...saved})=>saved)
         if(list.length)sessionStorage.setItem(storage,JSON.stringify(list))
       }catch{}
     }
@@ -96,15 +153,18 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       const job=history.get(id)
       if(!job)return
       if(id!==selectedJob){
-        selectedJob=id;stale++;blobs.clear();docsCache.clear();unwatch()
-        patch({items:[],audio:[],docs:{},active:'',preview:'',broken:false,started:false})
+        selectedJob=id;scanned=false;verifyLater=0;stale++;blobs.clear();docsCache.clear();unwatch()
+        patch({items:[],audio:[],docs:{},active:'',preview:'',broken:false,started:false,hasSource:false,reading:true})
       }
-      patch({...job,versions:[...history.keys()].reverse(),pending:''})
+      patch({revision:0,output:'',checkedFor:'',tool:'',notice:'',activity:[],...job,versions:[...history.keys()].reverse(),projects:catalog(),pending:''})
       schedule(15)
     }
+    const ongoing=()=>turnProject||[...history.keys()].at(-1)
     function update(job,more){
       Object.assign(job,more)
-      if(job.id===selectedJob)patch(more)
+      if(projecting)return
+      if('status' in more||'output' in more)patch({...(job.id===selectedJob?more:{}),projects:catalog()})
+      else if(job.id===selectedJob)patch(more)
     }
     function watch(path){
       if(watches.has(path)||ended)return
@@ -113,12 +173,18 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       ;(async()=>{
         try{
           for await(const x of stream){
-            if(ended)break
+            if(ended||watches.get(path)!==stream)break
             if(x.value.kind==='ready')x.accept()
             schedule(115)
           }
         }catch{/* Reconcile on Session events or via a bounded fallback. */}
-        finally{if(watches.get(path)===stream)watches.delete(path);await stream.dispose()}
+        finally{
+          if(watches.get(path)===stream){
+            watches.delete(path)
+            if(!ended&&path.endsWith('/renders'))schedule(3500)
+          }
+          await stream.dispose()
+        }
       })().catch(()=>{})
     }
     const list=async path=>ok(await api.list(sid,{path},signal)).entries
@@ -150,6 +216,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       return docs
     }
     async function media(dir,kind,rev){
+      const batch=Date.now()
       const files=await list(dir).catch(()=>null)
       if(!files||rev!==stale)return []
       watch(dir)
@@ -162,12 +229,17 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           let old=blobs.get(item.path)
           if(old?.key!==item.key){
             if(movies){
-              if(!await complete(api,sid,item,signal))continue
+              if(!await complete(api,sid,item,signal)){
+                // Finalization can update just the file contents, not the directory.
+                // Retry briefly even after the turn has finished.
+                if(rev===stale&&verifyLater<4)verifyLater++
+                continue
+              }
               await new Promise(done=>setTimeout(done,160))
               if(item.key!==(await stat(item.path)).key){rerun=true;continue}
             }
             if(rev!==stale)break
-            old={...item,order:Date.now()};blobs.set(item.path,old)
+            old={...item,order:batch};blobs.set(item.path,old)
           }
           arr.push(old)
         }catch{}
@@ -185,22 +257,47 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         watch(dir)
         const [docs,items,audio]=await Promise.all([readDocs(dir+'/artifacts',rev),media(dir+'/renders','video',rev),media(dir+'/assets/audio','audio',rev)])
         if(ended||rev!==stale)return
-        items.sort((a,b)=>b.order-a.order)
-        const fresh=items.find(v=>!state.items.some(u=>u.key===v.key))
-        const active=fresh?.path||items.find(v=>v.path===state.active)?.path||items[0]?.path||''
+        const report=outputName(id,docs.render_report?.outputs?.[0]?.path)
+        const known=versionOf(state.output||report)[0]
+        items.sort((a,b)=>{
+          if(a.order!==b.order)return b.order-a.order
+          const [an,av]=versionOf(a.name),[bn,bv]=versionOf(b.name)
+          if(an===bn&&av!==bv)return bv-av
+          return Number(bn===known)-Number(an===known)||
+            natural.compare(b.name,a.name)
+        })
+        const fresh=scanned&&items.find(v=>!state.items.some(u=>u.key===v.key))
+        if(fresh)verifyLater=0
+        const previous=cards.get(id)
+        const preferredPath=state.active||(!scanned&&previous?.latest===items[0]?.key?previous?.active:'')
+        const active=fresh?.path||items.find(v=>v.path===preferredPath)?.path||items[0]?.path||''
         const started=entries.some(e=>['project.json','.dsh-openmontage'].includes(e.name))
         const hasSource=entries.some(e=>e.name==='hyperframes')&&await stat(dir+'/hyperframes/index.html').then(()=>true,()=>false)
         if(ended||rev!==stale)return
-        patch({items,active,docs,audio,started,hasSource,broken:false})
-        if(fresh&&state.status==='running'&&id===[...history.keys()].at(-1))reveal()
-      }catch{if(rev===stale)patch({broken:true})}
+        const job=history.get(id)
+        scanned=true
+        if(fresh&&job){
+          if(job.output!==fresh.name){
+            const current=job.checkedFor===fresh.name
+            update(job,{output:fresh.name,checked:current&&job.checked,issues:current?job.issues:[],checkedFor:current?fresh.name:''})
+          }
+          remember()
+        }
+        const title=str(docs.script?.title||docs.research_brief?.topic,100)
+        cards.set(id,{title:title||previous?.title,count:items.length,active,latest:items[0]?.key})
+        patch({items,active,docs,audio,started,hasSource,broken:false,reading:false,projects:catalog()})
+        if(fresh&&state.status==='running'&&id===ongoing())reveal()
+      }catch{if(rev===stale)patch({broken:true,reading:false})}
       finally{
         busy=false
         clearTimeout(checkLater)
         if(ended)return
         if(rerun||rev!==stale){rerun=false;schedule(120)}
-        else if(state.status==='running')checkLater=setTimeout(scan,state.broken?980:3500)
-        else unwatch()
+        else if(state.status==='running')checkLater=setTimeout(scan,state.broken?980:2500)
+        else if(verifyLater>0&&verifyLater<4)checkLater=setTimeout(scan,1000)
+        // The selected Session survives turn/end. Keep its native watch alive
+        // for delayed muxes and follow-up edits; idle fallback only if missing.
+        else if(!watches.has(BASE+'/'+selectedJob+'/renders'))checkLater=setTimeout(scan,8000)
       }
     }
     const stamp=(job,key,t)=>{
@@ -208,12 +305,13 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     }
     function take(rows,live){
       let dirty=false,changed=false
-      let job=history.get([...history.keys()].at(-1))
+      let job=history.get(turnProject)||history.get([...history.keys()].at(-1))
       for(const r of rows){
         const e=r.event
         if(r.type!=='event'||!e||e.seq<=latest)continue
         latest=e.seq
         const d=e.data,t=eventTime(e)
+        if(e.type==='turn/start'){turnStart=t;turnProject='';continue}
         if(e.type==='command/run'&&d.name==='film'){
           calls.set(d.commandId,{op:'command',time:t})
           if(live&&Date.now()-t<20000){patch({pending:'正在提交制作任务…'});reveal()}
@@ -226,29 +324,54 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           calls.delete(d.commandId)
           if(!m||d.kind!=='success'){if(live)patch({pending:str(d.text)||'任务未提交'});continue}
           const [,id,detail]=m
-          job={id,detail,start:action?.time||t,end:0,status:'running',steps:{},issues:[],checked:false,pages:0,activity:[],tool:''}
+          job={id,detail,created:action?.time||t,...roundState(action?.time||t),revision:0,pages:0}
+          turnProject=id
           history.set(id,job);changed=dirty=true
           if(live){choose(id);if(Date.now()-t<20000)reveal()}
           continue
         }
         // A pre-upgrade rendering in this exact Session remains accessible, read only.
-        if(!job&&e.type==='tool/call'&&/^openmontage_(render|review)$/.test(d.name)){
-          let project
-          try{project=JSON.parse(d.arguments).project}catch{}
-          if(validId(project)&&!/^film-/.test(project)){
+        if(e.type==='tool/call'&&/^openmontage_(render|review)$/.test(d.name)&&(!job||job.detail==='历史项目')){
+          const project=toolArgs(d).project
+          if(validId(project)&&!/^film-/.test(project)&&!history.has(project)){
             job={id:project,detail:'历史项目',start:t,end:t,status:'settled',steps:{},issues:[],checked:false,pages:0,activity:[],tool:''}
             history.set(project,job);changed=dirty=true
           }
           continue
         }
-        if(!job||job.status!=='running')continue
+        const args=e.type==='tool/call'?(toolArgs(d)||{}):null
+        if(args){
+          const target=filmTarget(d,args,history)
+          if(target&&target.detail!=='历史项目'&&(!turnProject||turnProject===target.id)){
+            job=target
+            if(job.status!=='running'&&turnStart){
+              // Retain older MP4s, not the previous turn's progress or QA.
+              update(job,{...roundState(turnStart),revision:(job.revision||0)+1})
+              changed=dirty=true
+              if(live&&Date.now()-t<20000)reveal()
+            }
+            turnProject=job.id
+          }else if(args.project&&/^openmontage_/.test(d.name)&&args.project!==job?.id)continue
+        }
+        if(!job||job.status!=='running'){
+          if(e.type==='turn/end'){turnStart=0;turnProject=''}
+          continue
+        }
         if(e.type==='tool/call'){
           const label={openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
           const activity=[{name:typeof label==='string'?label:'调用工具',id:d.callId,start:t},...job.activity].slice(0,20)
           update(job,{activity})
+          if(d.name==='present'&&Array.isArray(args.files)){
+            const name=args.files.map(f=>outputName(job.id,f?.path)).find(Boolean)
+            if(name)calls.set(d.callId,{op:'present',id:job.id,name})
+          }
           if(!/^openmontage_(?:prepare|render|review|voice)$/.test(d.name))continue
           const op=d.name.slice(12)
-          calls.set(d.callId,{op,id:job.id})
+          calls.set(d.callId,{op,id:job.id,name:outputName(job.id,args.mp4)})
+          if(op==='render'){
+            const {render,review,present,...steps}=job.steps
+            update(job,{output:'',checked:false,checkedFor:'',issues:[],steps})
+          }
           update(job,{tool:op,notice:''});dirty=true
         }else if(e.type==='tool/result'){
           const m=d.message,call=calls.get(m?.toolCallId)
@@ -262,32 +385,146 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           }
           update(job,{tool:'',notice:m.isError?'工具执行未通过，等待后续处理。':data.blocked?'部分配音未完成。':''})
           if(!m.isError){
+            const name=outputName(job.id,data?.file)||call.name
+            if(name&&(call.op==='render'||call.op==='present')){
+              if(job.checkedFor!==name)update(job,{checked:false,checkedFor:'',issues:[]})
+              update(job,{output:name,notice:''})
+            }
             if(call.op==='prepare')update(job,{pages:Number(data.paper?.pages)||job.pages})
             if(['render','review'].includes(call.op)){
-              update(job,{checked:data.technical_pass===true,issues:Array.isArray(data.issues)?data.issues.slice(0,8).map(v=>str(v,100)):[]})
+              if(name&&(!job.output||job.output===name)){
+                update(job,{checkedFor:name,checked:data.technical_pass===true,issues:Array.isArray(data.issues)?data.issues.slice(0,8).map(v=>str(v,100)):[]})
+              }
             }
             stamp(job,call.op,t)
           }
           dirty=true
         }else if(e.type==='turn/end'){
+          turnStart=0;turnProject=''
           const kind=d.reason?.kind
           update(job,{end:t,tool:'',status:kind==='aborted'?'cancelled':kind==='completed'?'settled':'stopped'})
           dirty=true
         }
       }
+      if(projecting)return
+      if(live&&changed)preferred=''
       if(changed&&job&&job.id!==selectedJob)choose(job.id)
       if(dirty){remember();schedule(45)}
+    }
+    // DSH only publishes a tail window initially. Replay older pages in event
+    // order, without navigating chat, invoking tools, or creating more Sessions.
+    const firstSeq=rows=>rows.find(r=>r.type==='event'&&Number.isSafeInteger(r.event?.seq))?.event.seq
+    function historyPage(rows){
+      const page=[]
+      for(const r of rows){
+        if(r.type!=='event')continue
+        const {type,data:d,seq,time}=r.event
+        if(type==='turn/start'||type==='turn/end'||(type==='command/done'&&summary.test(d.text||''))){
+          page.push(r)
+          continue
+        }
+        if(type==='command/run'&&d.name==='film'){
+          page.push({type:'event',event:{seq,time,type,data:{name:'film',commandId:d.commandId}}})
+        }else if(type==='tool/call'){
+          if(!/^(openmontage_(prepare|render|review|voice)|present|bash|write|edit)$/.test(d.name))continue
+          const a=toolArgs(d)||{}
+          const args={project:a.project,mp4:a.mp4}
+          if(d.name==='present'&&Array.isArray(a.files))args.files=a.files.map(f=>({path:f?.path}))
+          if(['bash','write','edit'].includes(d.name)){
+            const path=d.name==='bash'?a.command:a.path||a.file_path
+            if(typeof path!=='string'||!path.includes('projects/film-'))continue
+            args[d.name==='bash'?'command':'path']=path
+          }
+          page.push({type:'event',event:{seq,time,type,data:{name:d.name,callId:d.callId,arguments:args}}})
+        }else if(type==='tool/result'&&d.message?.toolCallId){
+          // Keep completion IDs across page boundaries, not general tool transcripts.
+          const {toolCallId,isError,content}=d.message
+          const message={toolCallId,isError,content:[]}
+          if(!isError&&Array.isArray(content)){
+            for(const block of content){
+              if(block?.type!=='text'||typeof block.text!=='string'||!block.text.startsWith('{'))continue
+              if(!/"(file|technical_pass|paper|issues|blocked)"\s*:/.test(block.text))continue
+              try{
+                const {file,technical_pass,paper,issues,blocked}=JSON.parse(block.text)
+                message.content.push({type:'text',text:JSON.stringify({file,technical_pass,paper:{pages:paper?.pages},
+                  issues:Array.isArray(issues)?issues.slice(0,8).map(x=>str(x,100)):[],blocked})})
+                break
+              }catch{}
+            }
+          }
+          page.push({type:'event',event:{seq,time,type,data:{message}}})
+        }
+      }
+      return page
+    }
+    function replay(pages){
+      latest=-1;turnStart=0;turnProject=''
+      history.clear();calls.clear()
+      projecting=true
+      try{for(const rows of pages)take(rows,false)}
+      finally{projecting=false}
+      const jobs=[...history.values()]
+      const recent=jobs.reduce((a,b)=>!a||b.start>=a.start?b:a,null)
+      if(recent){
+        choose(history.has(preferred)?preferred:recent.id)
+        remember()
+      }else if(selectedJob){
+        selectedJob='';stale++;unwatch();blobs.clear();docsCache.clear()
+        patch({id:'',items:[],audio:[],docs:{},versions:[],projects:[],active:'',status:'none',reading:false})
+      }
+    }
+    async function earlier(){
+      const window=source?.getSnapshot()
+      if(!requested||ended||loading||!window?.hasMore||firstSeen===0)return
+      let before=firstSeq(window.entries)
+      if(!before)return
+      const boundary=before,pages=[]
+      loading=true
+      patch({indexing:true,indexError:false})
+      try{
+        const child=ctx.sessions.subagentAddress?.(sid)
+        const address=child?{kind:'subagent',...child}:{kind:'session',sessionId:sid}
+        do{
+          const page=ok(await ctx.remote.session.events({address,throughSeq:boundary-1,beforeSeq:before,maxMessages:128},signal))
+          if(ended||!isSelected()||firstSeen===0)return
+          const next=firstSeq(page.records)
+          if(next===undefined||next>=before)throw Error('history cursor')
+          // Retain only production-related event types until the projection is rebuilt.
+          pages.push(historyPage(page.records))
+          before=next
+          if(!page.hasMore)break
+        }while(before>0)
+        const tail=source.getSnapshot().entries
+        // Re-read the live tail so a concurrent render or submission is not lost.
+        if(!(firstSeq(tail)<=boundary))throw Error('session window changed')
+        replay([...pages.reverse(),tail])
+        firstSeen=0
+      }catch{
+        if(!ended&&firstSeen!==0)patch({indexError:true})
+      }finally{
+        loading=false
+        if(!ended)patch({indexing:false})
+      }
+    }
+    function receive(window){
+      const start=firstSeq(window.entries)
+      if(start===undefined)return
+      if(firstSeen!==Infinity&&start<firstSeen)replay([window.entries])
+      else take(window.entries,false)
+      firstSeen=window.hasMore?Math.min(firstSeen,start):0
+      if(!firstSeen&&state.indexError)patch({indexError:false})
+      if(requested)void earlier()
     }
     function attach(){
       if(stop||ended)return
       const b=ctx.sessions.binding(sid)
       if(!b)return
-      const events=b.eventSource
-      take(events.getSnapshot().entries,false)
-      if(!history.size){
+      const events=source=b.eventSource
+      receive(events.getSnapshot())
+      if(!history.size&&firstSeen!==0){
         try{
           for(const j of JSON.parse(sessionStorage.getItem(storage)||'[]')){
-            if(validId(j?.id)&&typeof j.detail==='string')history.set(j.id,j)
+            if(validId(j?.id)&&typeof j.detail==='string')history.set(j.id,{...roundState(j.start),...j,activity:[],tool:''})
           }
           const old=[...history.values()].at(-1)
           if(old){
@@ -299,16 +536,26 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       stop=events.subscribe(()=>{
         const s=events.getSnapshot()
         if(s.change.kind==='append')take(s.change.entries,true)
-        else if(s.change.kind==='replace')take(s.entries,true)
+        else if(s.change.kind==='replace'||s.change.kind==='prepend')receive(s)
       })
 
     }
     attach()
     const retry=stop?null:setInterval(()=>{attach();if(stop)clearInterval(retry)},600)
     return {api,sid,subscribe:fn=>{subs.add(fn);return()=>subs.delete(fn)},snapshot:()=>state,
-      choose,select:path=>patch({active:path}),refresh:()=>schedule(0),
+      openLibrary(){requested=true;void earlier()},
+      choose:id=>{if(history.has(id)){preferred=id;choose(id)}},
+      select(path){
+        if(!state.items.some(x=>x.path===path))return
+        const card=cards.get(selectedJob)
+        if(card)card.active=path
+        preferred=selectedJob
+        patch({active:path})
+      },
+      refresh(){requested=true;void earlier();schedule(0)},
+      canCancel:()=>state.status==='running'&&selectedJob===ongoing(),
       async cancel(){
-        if(state.status!=='running'||!isSelected()||selectedJob!==[...history.keys()].at(-1))return
+        if(state.status!=='running'||!isSelected()||selectedJob!==ongoing())return
         const r=await ctx.sessions.binding(sid)?.session.cancel()
         if(!r?.ok)patch({notice:'停止请求未确认，请使用输入框的停止按钮。'})
       },
@@ -372,15 +619,27 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       headerAccessory:detail?h('span',{style:style.note},detail):null},
       body?h('div',{style:{...style.content,padding:'4px 4px 12px 24px',whiteSpace:'pre-wrap'}},body):null)
   }
+  function currentMovie(s){
+    return s.output?s.items.find(x=>x.name===s.output):(!s.revision&&s.tool!=='render'?s.items[0]:undefined)
+  }
   function Steps({state:s,feed}){
     const d=s.docs,script=d.script,plan=d.scene_plan,report=d.final_review,proposal=d.proposal_packet
     const selected=proposal?.concept_options?.find?.(a=>a?.id===proposal.selected_concept?.concept_id)||proposal?.concept_options?.[0]
     const scenes=Array.isArray(plan?.scenes)?plan.scenes:[],parts=Array.isArray(script?.sections)?script.sections:[]
-    const hasMedia=s.items.length>0,voice=s.detail==='历史项目'?s.audio.length>0:s.detail.split(' · ')[6]!=='无配音'
+    const current=currentMovie(s),hasMedia=!!current,voice=s.detail==='历史项目'?s.audio.length>0:s.detail.split(' · ')[6]!=='无配音'
     const preview=arr=>arr.slice(0,60).map((a,n)=>h('div',{key:n,style:{marginBottom:10}},note([Number.isFinite(a?.start_seconds)?clock(a.start_seconds):n+1,str(a?.label||a?.id,50)].filter(Boolean).join('  ')),str(a?.text||a?.description,420)))
-    const checked=report?.status==='pass'||s.checked
-    const issues=[...s.issues,...(Array.isArray(report?.issues_found)?report.issues_found.map(a=>str(a?.description||a,180)).filter(Boolean):[])]
-    const rows=[
+    const forMovie=hasMedia&&(report?.output_path?outputName(s.id,report.output_path)===current.name:!s.revision&&s.items.length===1)
+    const checked=hasMedia&&((forMovie&&report?.status==='pass')||(s.checked&&(!s.checkedFor||s.checkedFor===current.name)))
+    const issues=[...(hasMedia&&s.checkedFor===current.name?s.issues:[]),...(forMovie&&Array.isArray(report?.issues_found)?report.issues_found.map(a=>str(a?.description||a,180)).filter(Boolean):[])]
+    const live=s.status==='running'
+    const review=['质量检查',checked||issues.length,checked?(forMovie&&report?.status==='pass'?'审片通过':'技术检查通过'):issues.length?'请核对':'',issues.join('\n'),'review']
+    const rendering=['视频渲染',hasMedia,hasMedia?s.items.length+' 个版本':'',null,'render']
+    const rows=s.revision?[
+      ['接收修改',true,'第 '+s.revision+' 轮修改'],
+      ['更新编排',hasMedia||s.tool==='render'||s.steps.render,'',null,'edit'],
+      ...(s.tool==='voice'||s.steps.voice?[['语音合成',s.steps.voice,'',null,'voice']]:[]),
+      rendering,review
+    ]:[
       ['接收素材',s.id,s.detail==='历史项目'?'历史任务':Number(s.detail.split(' · ')[9])>0?s.detail.split(' · ')[9]+' 个附件':'文字需求'],
       ['准备项目',s.started||s.steps.prepare,s.pages?s.pages+' 页 PDF':s.started?'已建项目':'',null,'prepare'],
       ['研究分析',d.research_brief,'',str(d.research_brief?.research_summary,850)||str(d.research_brief?.topic)],
@@ -389,12 +648,17 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       ['分镜设计',plan,scenes.length?scenes.length+' 个场景':'',scenes.length?preview(scenes):null],
       ...(voice?[['语音合成',s.steps.voice||s.audio.length,s.audio.length?s.audio.length+' 个音频':'',s.audio.length?h(AudioList,{feed,list:s.audio}):null,'voice']]:[]),
       ['素材与编排',d.edit_decisions||d.asset_manifest||s.hasSource,s.hasSource?'已有动画源文件':'',str(d.edit_decisions?.render_runtime)],
-      ['视频渲染',hasMedia,hasMedia?s.items.length+' 个版本':'',null,'render'],
-      ['质量检查',checked||issues.length,issues.length?'请核对':report?.status==='pass'?'审片通过':s.checked?'技术检查通过':'',issues.join('\n'),'review']
+      rendering,review
     ]
-    return h('div',{style:{...style.grid,gap:9}},...rows.map(([title,done,detail,body,op],i)=>{
-      const active=s.status==='running'&&op&&(s.tool===op||(s.tool==='render'&&op==='review'&&hasMedia))&&!done
-      const status=i===rows.length-1&&issues.length?'warning':done?'done':active?'ongoing':'idle'
+    const count=rows.filter(r=>r[1]).length
+    const activeOp=s.tool==='render'&&hasMedia?'review':s.tool||(s.revision&&!hasMedia?'edit':'')
+    return h('div',{style:{...style.grid,gap:9}},
+      h('div',{style:style.row},h('progress',{'aria-label':'本轮制作进度',max:rows.length,value:count,
+        style:{flex:'1 1 96px',minWidth:60,height:7,accentColor:'var(--dsw-alias-state-business-primary)'}}),
+        note(count+' / '+rows.length+' 项')),
+      ...rows.map(([title,done,detail,body,op],i)=>{
+      const active=live&&op&&activeOp===op&&!done
+      const status=i===rows.length-1&&issues.length&&!checked?'warning':done?'done':active?'ongoing':'idle'
       return h(Step,{key:title,title,status,detail:detail||(active?'进行中':done?'已记录':''),body})
     }))
   }
@@ -755,52 +1019,101 @@ function effortPlan(reasoning,mode,current){
       h('div',{'aria-label':'本次制作参数',style:{...style.grid,gap:6,padding:'8px 2px 10px 12px'}},...fields.map(([key,value])=>
         h('div',{key,style:{...style.row,justifyContent:'space-between'}},h('span',{style:style.note},key),h('span',null,value)))))
   }
-  function Surface({feed,shell,directory}){
+  function Surface({feed,shell,directory,navigation}){
     const draft=useNative(shell.state)
     const state=R.useSyncExternalStore(feed.subscribe,feed.snapshot,feed.snapshot)
-    if(filming(draft))return h(Options,{shell,directory,pending:state.pending,draft})
-    return h(Board,{feed})
+    const [choice,select]=R.useState(null)
+    if(!filming(draft))return h(Board,{feed})
+    // A manual reopen should show the board even with an unsent /film draft.
+    // A new native navigation (including typing /film) supersedes the last switch.
+    const revision=navigation.revision
+    const view=choice?.revision===revision?choice.view:navigation.params?.view==='board'?'board':'options'
+    return h('div',{style:{height:'100%',display:'flex',flexDirection:'column',minWidth:0}},
+      h('div',{style:{padding:'12px 20px 0'}},
+        h(SegmentedControl,{id:'film-view',label:'视频制作视图',value:view,
+          options:[{value:'options',label:'制作参数'},{value:'board',label:'制作看板'}],
+          onChange:view=>select({view,revision})})),
+      h('div',{style:{flex:'1 1 auto',minHeight:0}},
+        view==='board'?h(Board,{feed}):h(Options,{shell,directory,pending:state.pending,draft})))
+  }
+  const createdAt=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
+  function FilmLibrary({feed,state:s}){
+    const projects=s.projects||[]
+    if(!projects.length&&!s.indexing&&!s.indexError)return null
+    return h('section',{'aria-label':'本会话视频',style:{...style.grid,gap:7}},
+      h('div',{style:{...style.row,justifyContent:'space-between'}},
+        h('strong',{style:{fontWeight:550,color:primary}},'本会话视频'),
+        s.indexing?h('span',{role:'status',style:minor},'正在加载历史项目…'):note(projects.length+' 个项目')),
+      s.indexError?h('div',{style:style.row},note('部分历史项目未加载。'),h(Button,{size:'sm',onClick:feed.refresh},'重试')):null,
+      projects.length>1?h('div',{style:{...style.grid,gap:5,maxHeight:172,overflowY:'auto',padding:2}},
+        ...projects.map((p,i)=>{
+          const chosen=p.id===s.id
+          const label=p.title||p.output||p.id
+          const date=Number.isFinite(p.created)?createdAt.format(p.created):''
+          const status=p.status==='running'?'制作中':p.count?p.count+' 个版本':p.status==='cancelled'?'已停止':p.status==='stopped'?'已中断':p.output?'已导出':'查看项目'
+          return h('button',{key:p.id,type:'button',title:label+' · '+p.id,'aria-pressed':chosen,
+            onClick:()=>feed.choose(p.id),style:{display:'grid',gap:2,minWidth:0,width:'100%',textAlign:'left',
+              cursor:'pointer',color:primary,font:'inherit',borderRadius:9,padding:'7px 10px',
+              border:chosen?'1px solid var(--dsw-alias-state-business-primary, #5274ce)':hair,
+              background:chosen?'var(--dsw-alias-bg-layer-2, rgba(100,130,200,.09))':'transparent'}},
+            h('span',{style:{fontWeight:chosen?600:450,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}},label),
+            h('span',{style:minor},['项目 '+(projects.length-i),date,status].filter(Boolean).join(' · ')))
+        })):null)
+  }
+  function MovieVersions({feed,state:s,item}){
+    if(s.items.length<2)return null
+    const numbered=s.items.map(m=>versionOf(m.name)[1])
+    const unique=new Set(numbered).size===numbered.length
+    return h('div',{'aria-label':'当前项目的成片版本',style:style.row},
+      note('成片版本'),...s.items.map((m,i)=>h(Pill,{key:m.key,title:m.name,active:m===item,
+        onClick:()=>feed.select(m.path)},'V'+(unique?numbered[i]:s.items.length-i))))
   }
   function Board({feed}){
+    R.useEffect(()=>{feed.openLibrary()},[feed])
     const s=R.useSyncExternalStore(feed.subscribe,feed.snapshot,feed.snapshot)
     const [now,tick]=R.useState(Date.now),[confirm,ask]=R.useState(false)
+    R.useEffect(()=>{ask(false)},[s.id,s.start])
     const live=s.status==='running',item=s.items.find(x=>x.path===s.active)
-    R.useEffect(()=>{if(live){tick(Date.now());const t=setInterval(()=>tick(Date.now()),1000);return()=>clearInterval(t)}},[live,s.id])
+    R.useEffect(()=>{if(live){tick(Date.now());const t=setInterval(()=>tick(Date.now()),1000);return()=>clearInterval(t)}},[live,s.id,s.start])
     const title=s.docs.script?.title||s.docs.research_brief?.topic
     const act=s.activity||[],current=act.find(a=>!a.end)
     const lastActivity=act[0]
     const log=act.length?h('div',{style:style.grid},...act.map(a=>h('div',{key:a.id,style:style.row},
       h(StateDot,{state:a.failed?'error':a.end?'done':live?'ongoing':'idle',size:12}),
       h('span',null,a.name),h('span',{style:style.note},clock((a.start-s.start)/1000)+' · '+(a.end?((a.end-a.start)/1000).toFixed(1)+' s':live?'进行中':'已停止'))))):null
-    const task=s.tool==='render'?(item?'正在检查视频':'正在渲染'):({prepare:'正在准备项目',review:'正在检查视频',voice:'正在合成配音'})[s.tool]
-    const label=live?(task||current?.name||'制作中'):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':item?'已导出':'本轮结束，尚未出片'
+    const currentVersion=currentMovie(s)
+    const task=s.tool==='render'?(currentVersion?'正在检查视频':'正在渲染'):({prepare:'正在准备项目',review:'正在检查视频',voice:'正在合成配音'})[s.tool]
+    const label=s.reading&&!live?'正在读取项目…':s.broken&&!live?'项目暂时不可用':live?(task||current?.name||(s.revision?'修改中':'制作中')):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':currentVersion?'已导出':'本轮结束，尚未出片'
     const info=s.detail?.split(' · ')||[]
     return h('section',{'aria-label':'视频制作看板',style:{...style.content,boxSizing:'border-box',width:'100%',height:'100%',overflow:'auto',padding:'16px 20px 30px'}},
       h('div',{style:{...style.grid,gap:18}},
         h('div',{style:style.row},h('strong',{style:{fontSize:'var(--dsh-content-font-size,15px)',color:'var(--dsw-alias-label-primary)',fontWeight:550}},'视频制作'),
           h('span',{style:{flex:1}}),
-          live&&s.id===s.versions[0]?h(Button,{size:'sm',icon:icon(IconStopFillRegular),onClick:()=>ask(true)},'停止制作'):null,
+          live&&feed.canCancel()?h(Button,{size:'sm',icon:icon(IconStopFillRegular),onClick:()=>ask(true)},'停止制作'):null,
           s.id?h(Button,{'aria-label':'刷新制作进度',title:'刷新',size:'sm',icon:icon(IconRefreshOutlineRegular),onClick:feed.refresh}):null),
         s.pending?h('div',{role:'status'},s.pending):null,
-        !s.id&&!s.pending?note('在对话框输入 /film，添加制作要求或附件后发送。'):null,
+        h(FilmLibrary,{feed,state:s}),
+        !s.id&&!s.pending&&!s.indexing&&!s.indexError?note('本会话暂无视频。在对话框输入 /film 创建项目。'):null,
         s.id?h(R.Fragment,null,
-          s.versions.length>1?h('div',{style:style.row},...s.versions.map((v,i)=>h(Pill,{key:v,active:v===s.id,title:v,onClick:()=>feed.choose(v)},'任务 '+(s.versions.length-i)))):null,
           h('div',{style:{...style.grid,gap:6}},h('div',{style:style.row,role:'status'},
-            h(StateDot,{state:live?'ongoing':s.status==='settled'&&item?'done':'warning',size:15,appearance:'step'}),
+            h(StateDot,{state:live?'ongoing':s.status==='settled'&&currentVersion?'done':'warning',size:15,appearance:'step'}),
             h('span',null,label),s.detail==='历史项目'?null:h('span',{style:style.note},clock(((s.end||now)-s.start)/1000))),
             title?h('strong',{style:{fontWeight:550,color:'var(--dsw-alias-label-primary)'}},str(title,100)):null,
             s.detail==='历史项目'?note('历史项目 · '+s.id):null),
           s.detail!=='历史项目'?h(ParameterRecord,{key:s.id,info}):null,
           s.notice?note(s.notice):null,
           s.broken&&live?note('等待项目目录就绪…'):null,
+          item&&s.revision>0&&!currentVersion?note(live?'正在修改，以下仍为上一版。':'本轮未生成新版本，以下为上一版。'):null,
+          s.broken&&!live?note('无法读取原项目目录，请确认文件仍在，然后刷新。'):null,
+          !s.reading&&!s.broken&&!live&&!item&&s.output?note('未找到可播放的成片，请检查 renders 目录后刷新。'):null,
+          h(MovieVersions,{feed,state:s,item}),
           item?h(Asset,{feed,key:item.key,item}):null,
-          s.items.length>1?h('div',{style:style.row},...s.items.map((m,i)=>h(Pill,{key:m.key,title:m.name,active:m===item,onClick:()=>feed.select(m.path)},'版本 '+(s.items.length-i)))):null,
-          h('div',{style:style.grid},h('strong',{style:{fontWeight:500}},'制作过程'),h(Steps,{feed,state:s}),log?h(Step,{title:'工具记录',status:live&&current?'ongoing':'idle',detail:lastActivity?.name,body:log}):null),
+          h('div',{style:style.grid},h('strong',{style:{fontWeight:500}},'制作过程'),h(Steps,{key:s.id+':'+s.start,feed,state:s}),log?h(Step,{title:'工具记录',status:live&&current?'ongoing':'idle',detail:lastActivity?.name,body:log}):null),
           note('projects/'+s.id+'/renders/'),
           h(Modal,{open:confirm&&live,onClose:()=>ask(false),title:'停止制作？',description:'将停止当前对话正在执行的任务，已写入的素材和视频会保留。',
             footer:h(R.Fragment,null,h(Button,{onClick:()=>ask(false)},'继续制作'),h(Button,{variant:'primary',onClick:()=>{ask(false);void feed.cancel()}},'确认停止'))})):null))
   }
-  return {inject:['slots','sessions','conversation','modelDirectories','uiSession','sidebarRight','sidebarRightTabs','remote','remote:workspaceFiles','configForms','remote:settings'],apply(ctx){
+  return {inject:['slots','sessions','conversation','modelDirectories','uiSession','sidebarRight','sidebarRightTabs','remote','remote:session','remote:workspaceFiles','configForms','remote:settings'],apply(ctx){
     registry=ctx.modelDirectories
     mirror=ctx.configForms.describe()
     const save=(value,rev)=>ctx.remote.settings.mutate(speechNs,[{op:'set',path:['speechModels'],value}],rev)
@@ -816,27 +1129,33 @@ function effortPlan(reasoning,mode,current){
     }
     function listen(fn){subs.add(fn);return()=>subs.delete(fn)}
     const get=()=>active
-    function Body({sid}){
+    function Body({sid,useTabInfo}){
+      const {tab}=useTabInfo()
       const feed=R.useSyncExternalStore(listen,get,get)
       if(feed?.sid!==sid)return null
       const scope=ctx.sessions.scope(sid),shell=scope?.get('conversation')?.input.for(scope)
-      return shell?h(Surface,{key:sid,feed,shell,directory:ctx.modelDirectories.directoryFor(sid)}):h(Board,{key:sid,feed})
+      return shell?h(Surface,{key:sid,feed,shell,navigation:tab.navigation,directory:ctx.modelDirectories.directoryFor(sid)}):h(Board,{key:sid,feed})
     }
-    function Shortcut({feed,open,shell}){
-      const draft=useNative(shell.state)
-      const s=R.useSyncExternalStore(feed.subscribe,feed.snapshot,feed.snapshot)
-      return s.id||filming(draft)?h(Button,{title:'视频制作看板','aria-label':'视频制作看板',size:'sm',icon:icon(IconPlayOutlineRegular),onClick:open},'制作看板'):null
+    // This launcher belongs to the session, not the tab, job or draft.
+    const launcher=sid=>({open:()=>{
+      if(current.getSnapshot().key!==sid)return
+      ctx.sidebarRight.openTab(KIND,{revealIfOpened:true,params:{view:'board'}})
+      if(active?.sid===sid&&active.snapshot().id)active.refresh()
+    }})
+    function Shortcut({open}){
+      return h(Button,{title:'打开视频制作看板','aria-label':'视频制作看板',size:'sm',icon:icon(IconPlayOutlineRegular),onClick:open},'制作看板')
     }
-    function Header({sid,open}){
-      const feed=R.useSyncExternalStore(listen,get,get)
-      const scope=ctx.sessions.scope(sid),shell=scope?.get('conversation')?.input.for(scope)
-      return shell&&feed?.sid===sid?h(Shortcut,{feed,open,shell}):null
+    function BlankShortcut({useSession,open}){
+      // DSH omits header utilities on the blank-session welcome screen.
+      return useSession(s=>s.blank)?h(Shortcut,{open}):null
     }
     ctx.effect(()=>ctx.sidebarRightTabs.register({id:ID,kind:KIND,priority:'extension',multiple:false,
       title:()=>'视频制作',guide:[{id:'shelf',order:14,title:()=>'视频制作',description:()=>'查看制作过程和成片',icon:IconPlayOutlineRegular}]}),'film: native right tab')
     const seat='sidebar.right.pane.tab',head='conversation.session.header.utilities'
     ctx.effect(()=>ctx.slots.inject(seat,()=>ctx.slots.register({name:seat,key:ID,inject:sid=>({sid})},Body)),'film: tab body')
-    ctx.effect(()=>ctx.slots.inject(head,()=>ctx.slots.register({name:head,id:ID,order:29,inject:sid=>({sid,open:()=>ctx.sidebarRight.openTab(KIND,{revealIfOpened:true})})},Header)),'film: task shortcut')
+    ctx.effect(()=>ctx.slots.inject(head,()=>ctx.slots.register({name:head,id:ID,order:29,inject:launcher},Shortcut)),'film: persistent board shortcut')
+    const input='conversation.input.left'
+    ctx.effect(()=>ctx.slots.inject(input,()=>ctx.slots.register({name:input,id:ID,order:29,inject:launcher},BlankShortcut)),'film: blank session shortcut')
     ctx.effect(()=>{const off=current.subscribe(sync);sync();return()=>{off();active?.stop();subs.clear()}},'film: selected session')
   }}
 }})
