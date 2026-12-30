@@ -1,0 +1,193 @@
+"""Host-owned append-only Film library. No path on the host comes from the caller."""
+from hashlib import sha256
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import socketserver
+import stat
+import tempfile
+import threading
+import time
+
+SOCKET = '/run/mon5/film.sock'
+LIMIT = 2 * 1024**3
+RESERVE = 512 * 1024**2
+PROJECT = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
+NAME = re.compile(r'(rough|cut)-v([1-9][0-9]*)\.mp4')
+CHUNK = 1024 * 1024
+
+
+def checked(path):
+    if path.is_symlink() or path.resolve() != path:
+        raise ValueError('unsafe storage path')
+    return path
+
+
+def check_container(stream, size):
+    """Verify closed top-level MP4 boxes. Full decoding stays inside the sandbox."""
+    offset = 0
+    boxes = set()
+    for _ in range(4096):
+        if offset == size:
+            break
+        stream.seek(offset)
+        data = stream.read(16)
+        n = int.from_bytes(data[:4], 'big')
+        kind = data[4:8]
+        if n == 1:
+            n = int.from_bytes(data[8:16], 'big')
+            if n < 16:
+                raise ValueError('invalid extended box')
+        if not n and kind == b'mdat':
+            n = size - offset
+        if n < 8 or offset + n > size or (not offset and kind != b'ftyp'):
+            raise ValueError('invalid MP4 box')
+        if n > 8:
+            boxes.add(kind)
+        offset += n
+    if offset != size or not {b'ftyp', b'moov', b'mdat'} <= boxes:
+        raise ValueError('incomplete MP4')
+
+
+class Library:
+    def __init__(self, state):
+        self.root = checked(state / 'film-library')
+        self.private = checked(state / 'film-incoming')
+        for d in (self.root, self.private):
+            d.mkdir(mode=0o700, exist_ok=True)
+        self.lock = threading.Lock()
+
+    def receive(self, stream):
+        header = stream.readline(192).decode('ascii').split()
+        if len(header) != 4:
+            raise ValueError('bad header')
+        project, kind, length, expected = header
+        if not PROJECT.fullmatch(project) or kind not in ('rough', 'cut'):
+            raise ValueError('invalid project or version')
+        size = int(length)
+        if not 100 < size <= LIMIT or not re.fullmatch('[a-f0-9]{64}', expected):
+            raise ValueError('invalid size or digest')
+        with self.lock:
+            if shutil.disk_usage(self.private).free < size + RESERVE:
+                raise ValueError('insufficient space')
+            dest = checked(self.root / project)
+            dest.mkdir(mode=0o700, exist_ok=True)
+            # No partial video is visible on the read-only mount. The host creates
+            # the inode; a writer cannot retain an editable hardlink or descriptor.
+            with tempfile.NamedTemporaryFile(dir=self.private) as f:
+                h = sha256()
+                remaining = size
+                deadline = time.monotonic() + 90
+                while remaining:
+                    data = stream.read(min(CHUNK, remaining))
+                    if not data or time.monotonic() > deadline:
+                        raise ValueError('interrupted transfer')
+                    f.write(data)
+                    h.update(data)
+                    remaining -= len(data)
+                if h.hexdigest() != expected:
+                    raise ValueError('changed in transit')
+                f.flush()
+                check_container(f, size)
+                seq = 0
+                for item in dest.iterdir():
+                    match = NAME.fullmatch(item.name)
+                    if not match:
+                        continue
+                    seq = max(seq, int(match[2]))
+                    if checked(item).is_file() and item.stat().st_size == size:
+                        with item.open('rb') as old:
+                            if hashlib.file_digest(old, 'sha256').hexdigest() == expected:
+                                return dict(name=item.name, reused=True)
+                name = f'{kind}-v{seq+1}.mp4'
+                os.fsync(f.fileno())
+                os.link(f.name, dest / name)  # atomic, fails on collision
+                fd = os.open(dest, os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                return dict(name=name, reused=False)
+
+
+class Receive(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.connection.settimeout(10)
+        try:
+            data = self.server.library.receive(self.rfile)
+        except (ValueError, OSError):
+            data = dict(error='archive rejected')
+        self.wfile.write(json.dumps(data).encode() + b'\n')
+
+
+class Local(socketserver.UnixStreamServer):
+    def handle_error(self, *_):
+        pass
+
+
+def serve(state):
+    path = state / 'gate/film.sock'
+    if path.is_socket():
+        path.unlink()
+    library = Library(state)
+    server = Local(str(path), Receive)
+    server.library = library
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def submit(path, project, kind, expected=None, *, address=SOCKET):
+    """Sandbox client. The socket accepts a byte stream, never a file operation."""
+    if not PROJECT.fullmatch(project) or kind not in ('rough', 'cut'):
+        raise ValueError('无效成片参数')
+    with os.fdopen(os.open(checked(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or not 100 < st.st_size <= LIMIT:
+            raise ValueError('视频文件类型或大小不支持')
+        if not expected:
+            expected = hashlib.file_digest(f, 'sha256').hexdigest()
+            f.seek(0)
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(95)
+            client.connect(str(address))
+            client.sendall(f'{project} {kind} {st.st_size} {expected}\n'.encode('ascii'))
+            client.sendfile(f, count=st.st_size)
+            client.shutdown(socket.SHUT_WR)
+            with client.makefile('rb') as resp:
+                result = json.loads(resp.readline(256))
+    match = NAME.fullmatch(result.get('name', ''))
+    if not match:
+        raise ValueError('归档被拒绝，请检查空间和视频完整性')
+    return dict(name=result['name'], version=int(match[2]), rough=match[1] == 'rough',
+                reused=result['reused'], sha256=expected)
+
+
+def import_previous(workspace, *, address=SOCKET):
+    """Run inside the sandbox, before tools start. Never delete or relink a legacy file."""
+    projects = checked(workspace / 'projects')
+    count = failed = 0
+    for project in sorted(projects.iterdir()):
+        if not PROJECT.fullmatch(project.name) or project.is_symlink() or not project.is_dir():
+            continue
+        marker = project / '.dsh-openmontage'
+        folder = project / 'renders'
+        if marker.is_symlink() or not marker.is_file() or folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            files = [f for f in folder.glob('*.mp4') if not f.is_symlink() and f.is_file()
+                     and not re.match(r'(?:draft-|partial[_.-]|temp[_.-]|tmp[_.-]|video-only\.)', f.name)]
+            files.sort(key=lambda f: (f.stat().st_mtime_ns, f.name))
+        except OSError:
+            failed += 1
+            continue
+        for f in files:
+            try:
+                result = submit(f, project.name, 'cut', address=address)
+                count += int(not result['reused'])
+            except (ValueError, OSError):
+                failed += 1
+    return count, failed

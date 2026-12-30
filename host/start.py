@@ -5,6 +5,7 @@ os.umask(0o077)
 host=Path(__file__).resolve().parent
 sys.path.insert(0,str(host))
 import gateway
+import film_archive
 pkg=host.parent/'build'
 home=Path.home()
 base=home/'.local/share/zhiying-film'
@@ -62,6 +63,7 @@ def setup(b):
          'tables':dict(workspaces={w:dict(title='mon5',defaultEnvironmentId=e,sessionIds=[],**times)},
                        environments={e:dict(resources=[dict(kind='dir',path=root)],**times)})}
         tmp=data.with_suffix('.seed');tmp.write_text(json.dumps(seed));tmp.replace(data)
+    (state/'film-library').mkdir(exist_ok=True)
     work=state/'studio'
     if not work.exists():
         with tempfile.TemporaryDirectory(dir=state) as t:
@@ -70,6 +72,8 @@ def setup(b):
             for name in ['.venv','.local-setup','projects','remotion-composer/node_modules']: (fresh/name).mkdir(parents=True,exist_ok=True)
             (fresh/'.env').write_text('OPENAI_BASE_URL=http://127.0.0.1:18783/v1\nOPENAI_API_KEY=local-gateway\nTEXT_MODEL=ecnu-plus\nIMAGE_MODEL=ecnu-image\nTTS_MODEL=ecnu-tts\n')
             fresh.rename(work)
+    film_archive.checked(work/'film-library').mkdir(exist_ok=True)
+
 def command(b):
     eng=b['engine']
     args=['bwrap','--unshare-all','--die-with-parent','--new-session','--clearenv','--cap-drop','ALL','--ro-bind','/usr','/usr']
@@ -85,6 +89,7 @@ def command(b):
     mount(state/'studio',root,True)
     mount(eng/'.venv',root+'/.venv')
     mount(state/'projects',root+'/projects',True)
+    mount(state/'film-library',root+'/film-library')
     mount(eng/'remotion-composer/node_modules',root+'/remotion-composer/node_modules')
     args+=['--tmpfs',root+'/remotion-composer/node_modules/.cache']
     for item in ['bin','lib','npm']:mount(eng/'.local-setup'/item,root+'/.local-setup/'+item)
@@ -124,6 +129,7 @@ def main():
     setup(b)
     for p in [state/'gate/ecnu.sock',state/'bridge/desktop.sock']:
         if p.is_socket():p.unlink()
+    archive=film_archive.serve(state)
     api=gateway.serve(state/'gate/ecnu.sock',test)
     detail('host')
     with Front(('127.0.0.1',0),Pipe) as front:
@@ -155,7 +161,7 @@ def main():
                 child.terminate()
                 try:child.wait(timeout=5)
                 except subprocess.TimeoutExpired:child.kill();child.wait()
-            front.shutdown();api.shutdown()
+            front.shutdown();api.shutdown();archive.shutdown();archive.server_close()
 if __name__=='__main__':
     try:main()
     except Exception as e:

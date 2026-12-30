@@ -25,7 +25,7 @@ function directorPrompt({id,duration,format,voice}){
 5. 把生成预算留给独特的镜头设计。HyperFrames 用 openmontage_assemble 按场景/样式/动效分块自由编排，优先一批传入；超长则分批 draft=true，最后用最新 revision 提交。为本片自创可复用的 SVG symbol、CSS 类和确定性的时间轴函数，用参数表代替逐行重复的动画调用；静态重复结构可用 rows 在本地逐行展开。修正时只发变动块。保留各镜头细节、字幕、全部动作和转场，不以静态卡片代替。已有手写文件则用精确 edit。
 6. HyperFrames 编排完成后用 openmontage_preview 一次做 lint、validate 和多时点抽帧。同轮读齐拼图，核对所有告警、字幕、遮挡、运动与转场，局部问题看项目内对应原帧。跨工具要读的证据保存在项目 artifacts/ 内，不放 /tmp。只复查改动段和相邻转场，公共样式或全局时间轴有变化需全片复查。预览通过后用 openmontage_render；其他引擎输出到项目 renders/ 后用 openmontage_review。核对时长、尺寸、帧率和音轨，查看成片抽帧；需要额外细看时用 openmontage_review 的 focus 一次传入关键秒数，不手写多轮抽帧命令。检查黑帧、裁切、文字可读性和转场。发现问题先修相关镜头，再复核，不重做无关阶段。
 
-只报告实际完成的里程碑。通过检查后给出能打开的本地 MP4 路径；未完成时说明阻塞点和已有成果。不上传、不发布、不配乐。`
+禁止删除、覆盖、清理任何版本的视频，包括早期初稿。正式文件只能由 Film 追加到 film-library/项目ID/，输出以工具返回的 file 为准。外部引擎的工作文件要立即用 openmontage_review 归档，不能把工作目录当成片库。只报告实际完成的里程碑。通过检查后给出能打开的本地 MP4 路径；未完成时说明阻塞点和已有成果。不上传、不发布、不配乐。`
 }
 
 export function apply(ctx){
@@ -46,6 +46,7 @@ export function apply(ctx){
       if(op==='render'||op==='review'){
         params.needsAudio=!!cfg.voice
         params.duration=cfg.duration
+        params.format=cfg.format
       }
       const result=await tool.execute(params,exec)
       if(op==='prepare'&&result)result.voice=cfg.speech?cfg.speech.model+' / '+cfg.speech.id:'无配音'

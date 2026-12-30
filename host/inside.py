@@ -1,5 +1,14 @@
 """Private network namespace. No Windows or WSL web ports inside the engine."""
 import threading,select,socket,socketserver,subprocess,sys,os
+from pathlib import Path
+sys.path.insert(0, '/opt/zhiying')
+from film_archive import import_previous
+
+if __name__ == '__main__':
+    copied, failed = import_previous(Path('/home/film/mon5'))
+    if copied or failed:
+        print(f'[film-library] protected={copied} pending={failed}', flush=True)
+
 class Forward(socketserver.BaseRequestHandler):
     def handle(self):
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as dest:

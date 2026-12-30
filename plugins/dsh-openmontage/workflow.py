@@ -8,6 +8,8 @@ from fractions import Fraction
 
 ROOT = Path('/home/film/mon5')
 BASE = ROOT / 'projects'
+LIBRARY = ROOT / 'film-library'
+sys.path.append('/opt/zhiying')
 BIN = ROOT / '.local-setup' / 'bin'
 CACHE = Path.home() / '.dsh' / 'attachments' / 'v1' / 'files'
 sys.path.append(str(ROOT))
@@ -211,7 +213,9 @@ def inspect_video(args,p,v):
     require(vs and float(meta['format']['duration'])>0,'未找到有效视频流')
     sec=float(meta['format']['duration']);fps=float(Fraction(vs['avg_frame_rate']))
     problems=[]
-    if min(vs['width'],vs['height'])<1080 or max(vs['width'],vs['height'])<1920:problems.append('小于 1080p')
+    if args.get('format'):
+        if f"{vs['width']}×{vs['height']}" != args['format']:problems.append('画面尺寸与要求不一致')
+    elif min(vs['width'],vs['height'])<1080 or max(vs['width'],vs['height'])<1920:problems.append('小于 1080p')
     if abs(fps-30)>.05:problems.append('不是 30 fps')
     if 'duration' in args and abs(float(args['duration'])-sec)>1:problems.append('成片时长偏离目标超过 1 秒')
     if args.get('needsAudio',True) and not au:problems.append('缺失音轨')
@@ -308,10 +312,26 @@ def composition(p):
     return src
 
 
+def preserve(args,p,v,kind='cut',*,temporary=False):
+    from film_archive import submit
+    try:
+        # A version is committed before any slow full-file review. Check the
+        # immutable bytes, not an agent-writable working copy.
+        item=submit(v,p.name,kind)
+        movie=local(LIBRARY/p.name/item['name'],LIBRARY)
+        require(digest(movie)==item['sha256'],'归档内容不一致')
+    except (OSError,ValueError) as exc:
+        raise ValueError(f'成片未受保护，保留工作文件 {rel(v)}。请检查桌面成片库并重试：{exc}') from exc
+    if temporary:
+        v.unlink(missing_ok=True)
+    result=inspect_video(args,p,movie)
+    result.update(item,protected=True)
+    return result
+
+
 def render(args,p,v):
     src=composition(p)
     index=local(src/'index.html',BASE)
-    require(not v.exists(),'成片已存在，换一个文件名，禁止覆盖')
     if args.get('needsAudio',True):
         require(re.search(r'<(?:audio|video)\b',index.read_text(),re.I),'没有检测到音视频元素，请先接入配音或确认需要无声视频')
     cli=BIN/'hyperframes'
@@ -320,10 +340,10 @@ def render(args,p,v):
     try:
         run([cli,'render','.','--fps','30','--quality','high','--output',tmp],620,src)
         require(tmp.is_file() and not tmp.is_symlink(),'未产出有效 MP4')
-        os.link(tmp,v)
-    finally:
+    except Exception:
         tmp.unlink(missing_ok=True)
-    return dict(lint_ok=True,**inspect_video(args,p,v))
+        raise
+    return dict(lint_ok=True,**preserve(args,p,tmp,temporary=True))
 
 def main(op,args):
     if op=='prepare':return prepare(args)
@@ -345,9 +365,18 @@ def main(op,args):
         if op=='preview':return preview(args,p)
         v=media(args,p)
         if op=='review':
-            report=inspect_video(args,p,v)
+            movie=local(LIBRARY/p.name/v.name,LIBRARY)
+            if movie.is_file():
+                from film_archive import NAME
+                match=NAME.fullmatch(movie.name)
+                require(match,'成片版本名不正确')
+                report=dict(inspect_video(args,p,movie),name=movie.name,version=int(match[2]),
+                            rough=match[1]=='rough',protected=True)
+            else:
+                report=preserve(args,p,v)
+                movie=LIBRARY/p.name/report['name']
             if 'focus' in args:
-                report.update(focus_sheet(args,p,v,report))
+                report.update(focus_sheet(args,p,movie,report))
             return report
         if op=='render':return render(args,p,v)
         raise ValueError('未注册的工具')

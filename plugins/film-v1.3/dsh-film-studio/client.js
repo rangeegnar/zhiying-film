@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   const R=require('react'),h=R.createElement
   const {Button,Pill,SegmentedControl,Input,Menu,IconChevronDownOutlineRegular,StateDot,DisclosureRow,Modal,IconPlayOutlineRegular,
     IconDownloadOutlineRegular,IconRefreshOutlineRegular,IconStopFillRegular}=require('@deepseek-ai/dsh-client-ui-primitives/client')
-  const ID='dsh-film-studio',KIND='montage-video',ROOT='/home/film/mon5',BASE=ROOT+'/projects'
+  const ID='dsh-film-studio',KIND='montage-video',ROOT='/home/film/mon5',BASE=ROOT+'/projects',LIBRARY=ROOT+'/film-library'
   const MB=1024*1024,MAX=256*MB
   const validId=x=>typeof x==='string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x) && x!=='demos'
   const clock=t=>{const n=Math.max(0,Math.floor(t||0));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
@@ -73,7 +73,8 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   function outputName(id,path){
     if(typeof path!=='string')return ''
     const name=path.split('/').at(-1),relative='projects/'+id+'/renders/'+name
-    return video(name)&&(path===relative||path===ROOT+'/'+relative||path===name)?name:''
+    const archived='film-library/'+id+'/'+name
+    return video(name)&&[relative,ROOT+'/'+relative,archived,ROOT+'/'+archived,name].includes(path)?name:''
   }
   function toolArgs(d){
     try{return (typeof d.arguments==='string'?JSON.parse(d.arguments):d.arguments)||{}}catch{return {}}
@@ -252,14 +253,20 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       busy=true
       const id=selectedJob,rev=stale,dir=BASE+'/'+id
       try{
-        const entries=await list(dir)
+        const vault=LIBRARY+'/'+id
+        const [entries,archived]=await Promise.all([list(dir).catch(()=>null),media(vault,'video',rev)])
         if(ended||rev!==stale)return
-        watch(dir)
-        const [docs,items,audio]=await Promise.all([readDocs(dir+'/artifacts',rev),media(dir+'/renders','video',rev),media(dir+'/assets/audio','audio',rev)])
+        if(!entries&&!archived.length)throw Error('project missing')
+        if(entries)watch(dir)
+        // An archived film survives even if its editable workspace is lost.
+        // Legacy clients still have a renders directory but no library.
+        const [docs,items,audio]=await Promise.all([readDocs(dir+'/artifacts',rev),
+          archived.length?archived:media(dir+'/renders','video',rev),media(dir+'/assets/audio','audio',rev)])
         if(ended||rev!==stale)return
         const report=outputName(id,docs.render_report?.outputs?.[0]?.path)
         const known=versionOf(state.output||report)[0]
         items.sort((a,b)=>{
+          if(archived.length)return versionOf(b.name)[1]-versionOf(a.name)[1]
           if(a.order!==b.order)return b.order-a.order
           const [an,av]=versionOf(a.name),[bn,bv]=versionOf(b.name)
           if(an===bn&&av!==bv)return bv-av
@@ -270,9 +277,11 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         if(fresh)verifyLater=0
         const previous=cards.get(id)
         const preferredPath=state.active||(!scanned&&previous?.latest===items[0]?.key?previous?.active:'')
-        const active=fresh?.path||items.find(v=>v.path===preferredPath)?.path||items[0]?.path||''
-        const started=entries.some(e=>['project.json','.dsh-openmontage'].includes(e.name))
-        const hasSource=entries.some(e=>e.name==='hyperframes')&&await stat(dir+'/hyperframes/index.html').then(()=>true,()=>false)
+        const keep=items.find(v=>v.path===preferredPath)
+        // Finishing V2 must not interrupt playback or replace a selected V1.
+        const active=keep?.path||fresh?.path||items[0]?.path||''
+        const started=!!entries?.some(e=>['project.json','.dsh-openmontage'].includes(e.name))
+        const hasSource=!!entries?.some(e=>e.name==='hyperframes')&&await stat(dir+'/hyperframes/index.html').then(()=>true,()=>false)
         if(ended||rev!==stale)return
         const job=history.get(id)
         scanned=true
@@ -297,7 +306,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         else if(verifyLater>0&&verifyLater<4)checkLater=setTimeout(scan,1000)
         // The selected Session survives turn/end. Keep its native watch alive
         // for delayed muxes and follow-up edits; idle fallback only if missing.
-        else if(!watches.has(BASE+'/'+selectedJob+'/renders'))checkLater=setTimeout(scan,8000)
+        else if(!watches.has(LIBRARY+'/'+selectedJob)&&!watches.has(BASE+'/'+selectedJob+'/renders'))checkLater=setTimeout(scan,8000)
       }
     }
     const stamp=(job,key,t)=>{
@@ -1077,12 +1086,12 @@ function filmTextChoice(value,preference){
         })):null)
   }
   function MovieVersions({feed,state:s,item}){
-    if(s.items.length<2)return null
+    if(!s.items.length)return null
     const numbered=s.items.map(m=>versionOf(m.name)[1])
     const unique=new Set(numbered).size===numbered.length
     return h('div',{'aria-label':'当前项目的成片版本',style:style.row},
-      note('成片版本'),...s.items.map((m,i)=>h(Pill,{key:m.key,title:m.name,active:m===item,
-        onClick:()=>feed.select(m.path)},'V'+(unique?numbered[i]:s.items.length-i))))
+      note(item?.path.startsWith(LIBRARY+'/')?'只读版本':'历史版本'),...s.items.map((m,i)=>h(Pill,{key:m.key,title:m.name,active:m===item,
+        onClick:()=>feed.select(m.path)},'V'+(unique?numbered[i]:s.items.length-i)+(/^rough-v/.test(m.name)?' 初稿':s.docs.final_review?.status==='pass'&&outputName(s.id,s.docs.final_review.output_path)===m.name?' 审片通过':''))))
   }
   function Board({feed}){
     R.useEffect(()=>{feed.openLibrary()},[feed])
@@ -1122,11 +1131,12 @@ function filmTextChoice(value,preference){
           s.broken&&live?note('等待项目目录就绪…'):null,
           item&&s.revision>0&&!currentVersion?note(live?'正在修改，以下仍为上一版。':'本轮未生成新版本，以下为上一版。'):null,
           s.broken&&!live?note('无法读取原项目目录，请确认文件仍在，然后刷新。'):null,
-          !s.reading&&!s.broken&&!live&&!item&&s.output?note('未找到可播放的成片，请检查 renders 目录后刷新。'):null,
+          !s.reading&&!s.broken&&!live&&!item&&s.output?note('未找到可播放的成片，请刷新成片库。'):null,
           h(MovieVersions,{feed,state:s,item}),
+          item&&s.items[0]!==item?note('新版已就绪，当前播放保持不变。'):null,
           item?h(Asset,{feed,key:item.key,item}):null,
           h('div',{style:style.grid},h('strong',{style:{fontWeight:500}},'制作过程'),h(Steps,{key:s.id+':'+s.start,feed,state:s}),log?h(Step,{title:'工具记录',status:live&&current?'ongoing':'idle',detail:lastActivity?.name,body:log}):null),
-          note('projects/'+s.id+'/renders/'),
+          note(item?.path.startsWith(LIBRARY+'/')?'film-library/'+s.id+'/':'projects/'+s.id+'/renders/'),
           h(Modal,{open:confirm&&live,onClose:()=>ask(false),title:'停止制作？',description:'将停止当前对话正在执行的任务，已写入的素材和视频会保留。',
             footer:h(R.Fragment,null,h(Button,{onClick:()=>ask(false)},'继续制作'),h(Button,{variant:'primary',onClick:()=>{ask(false);void feed.cancel()}},'确认停止'))})):null))
   }

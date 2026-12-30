@@ -116,7 +116,7 @@ function menu(){
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {label:name,submenu:[
       {label:'关于 DeepSeek Harness',click:()=>dialog.showMessageBox(main,{title:'关于 DeepSeek Harness',message:name,detail:'DeepSeek Harness 0.4.0-rc.1\nFilm 1.3  ·  OpenMontage  ·  WSL 2\n本地集成版 '+app.getVersion()+'（非官方发行）',buttons:['好']})},
-      {label:'打开成片目录',accelerator:'Ctrl+Shift+O',click:()=>workspace&&shell.openPath(workspace+'\\projects')},
+      {label:'打开成片目录',accelerator:'Ctrl+Shift+O',click:()=>workspace&&shell.openPath(workspace+'\\film-library')},
       {label:'打开运行日志',click:()=>shell.showItemInFolder(logfile)},{type:'separator'},
       {label:'退出 DeepSeek Harness',accelerator:'Alt+F4',click:()=>main.close()}]},
     {label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]},
