@@ -106,7 +106,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     }
   }
   function roundState(start){
-    return {start,end:0,status:'running',steps:{},issues:[],checked:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
+    return {start,end:0,status:'running',modelSince:0,steps:{},issues:[],checked:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
   }
   // Projection from Session events. Never inspect user prompts, assistant chunks or internal traces.
   function connect(ctx,sid,isSelected){
@@ -357,8 +357,10 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           if(e.type==='turn/end'){turnStart=0;turnProject=''}
           continue
         }
+        if(e.type==='step/start'&&turnProject===job.id)update(job,{modelSince:t})
+        if(job.modelSince&&['assistant/message','step/end','tool/call','turn/end'].includes(e.type))update(job,{modelSince:0})
         if(e.type==='tool/call'){
-          const label={openmontage_assemble:'编排镜头',openmontage_save:'校验并保存产物',openmontage_patch:'局部修正产物',openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
+          const label={openmontage_checkpoint:'记录阶段检查点',openmontage_preview:'检查编排并抽帧',openmontage_assemble:'编排镜头',openmontage_save:'校验并保存产物',openmontage_patch:'局部修正产物',openmontage_stage:'读取阶段规范',openmontage_prepare:'准备项目',openmontage_render:'渲染和技术检查',openmontage_voice:'合成配音',openmontage_review:'检查成片',read_image:'查看画面',read:'读取文件',write:'写入文件',edit:'修改文件',bash:'执行命令',skill:'读取技能',todo_write:'更新计划',job_output:'检查任务结果'}[d.name]
           const activity=[{name:typeof label==='string'?label:'调用工具',id:d.callId,start:t},...job.activity].slice(0,20)
           update(job,{activity})
           if(d.name==='present'&&Array.isArray(args.files)){
@@ -1091,13 +1093,14 @@ function filmTextChoice(value,preference){
     R.useEffect(()=>{if(live){tick(Date.now());const t=setInterval(()=>tick(Date.now()),1000);return()=>clearInterval(t)}},[live,s.id,s.start])
     const title=s.docs.script?.title||s.docs.research_brief?.topic
     const act=s.activity||[],current=act.find(a=>!a.end)
+    const modelWait=live&&s.modelSince&&!current?'等待模型完成本轮 · '+clock(Math.max(0,now-s.modelSince)/1000):''
     const lastActivity=act[0]
     const log=act.length?h('div',{style:style.grid},...act.map(a=>h('div',{key:a.id,style:style.row},
       h(StateDot,{state:a.failed?'error':a.end?'done':live?'ongoing':'idle',size:12}),
-      h('span',null,a.name),h('span',{style:style.note},clock((a.start-s.start)/1000)+' · '+(a.end?((a.end-a.start)/1000).toFixed(1)+' s':live?'进行中':'已停止'))))):null
+      h('span',null,a.name),h('span',{style:style.note},clock((a.start-s.start)/1000)+' · '+(a.end?((a.end-a.start)/1000).toFixed(1)+' s':live?'进行中 '+clock(Math.max(0,now-a.start)/1000):'已停止'))))):null
     const currentVersion=currentMovie(s)
     const task=s.tool==='render'?(currentVersion?'正在检查视频':'正在渲染'):({prepare:'正在准备项目',review:'正在检查视频',voice:'正在合成配音'})[s.tool]
-    const label=s.reading&&!live?'正在读取项目…':s.broken&&!live?'项目暂时不可用':live?(task||current?.name||(s.revision?'修改中':'制作中')):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':currentVersion?'已导出':'本轮结束，尚未出片'
+    const label=s.reading&&!live?'正在读取项目…':s.broken&&!live?'项目暂时不可用':live?(task||current?.name||modelWait||(s.revision?'修改中':'制作中')):s.status==='cancelled'?'已停止':s.status==='stopped'?'任务中断':currentVersion?'已导出':'本轮结束，尚未出片'
     const info=s.detail?.split(' · ')||[]
     return h('section',{'aria-label':'视频制作看板',style:{...style.content,boxSizing:'border-box',width:'100%',height:'100%',overflow:'auto',padding:'16px 20px 30px'}},
       h('div',{style:{...style.grid,gap:18}},

@@ -53,3 +53,16 @@ node --test tests/*.test.mjs
 ## 许可
 
 本项目原创代码采用 [MIT](LICENSE)。DeepSeek Harness、OpenMontage、Electron 等独立组件保留各自许可，详见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+
+## 单导演制片与耗时定位
+
+入口仍为 `/film`。不增加第二个 Agent，不改变原生流程、审批或导出质量。新配置中 `film-command-v13.config.preferredText` 为 `chatecnu/ecnu-plus`，仅作为 Film 的首选路由。旧配置不自动覆盖；在制作面板选择已启用的文本模型即可。删除该配置或选择「跟随会话」可沿用会话模型。面板和提交时都检查设置；没有可用配置时不静默换厂商。推理等级仍来自模型目录，配音须主动选择。
+
+- 准备：缓存本地能力清单 10 分钟，元数据变化或 `openmontage_prepare(refresh=true)` 重新预检。缓存不是远端权限证明。每阶段用 `openmontage_stage` 获取当前流程的完整技能与字段约束。
+- 制片：`openmontage_save` 按原生 schema 校验。错误稿只存项目内 `.film-drafts`，不覆盖正式产物。`openmontage_patch` 传上次 revision 和 changes；如 `[{"issue":1,"value":"measured"}]` 仅修正该次报告中同值同约束的错误，或用具体 JSON Pointer 逐处处理。遇到 conflict 先核对版本。只有真实审查通过后才用 `openmontage_checkpoint` 创建前期与剪辑检查点，逐项人工审核传 manual=true。不能代签或重写已有记录，审批、修订、合成与交付继续走原生流程。
+- 编排：`openmontage_assemble` 原样拼接自主设计的块。复用重复结构时，source 的 `{{0}}`、`{{1}}` 由 rows 各行字符串**原样**填充，不做 HTML 转义，不直接插入外部文本。修改只传变动块与 revision。draft=true 暂存，最后关闭 draft；不接管已有手写文件。配音工具返回的 timing 为无间隔实测基准，不自动裁剪。
+- 审片：`openmontage_preview` 合并 lint、validate 与 1–24 个时间点的抽帧，证据保存在项目 artifacts 下。局部检查不能代替完整渲染、技术检测与人工审片。`openmontage_review` 可额外传入 focus 秒数数组，批量核对成片的 1–12 个细节。
+
+在 WSL 下用 Node 24 执行 `node tools/film-trace.mjs "$SESSION_FILE" --follow`，输入单个本地 JSONL 或 .jsonl.zstd 会话。只输出计时、调用计数、慢轮次和错误统计，不输出正文、路径或参数。模型耗时从 step/start 到 assistant/message，包含排队、网络与推理；没有新事件不等于死锁。去掉 --follow 可看一次快照。原始会话仅应在本机读取。
+
+离线检查：`node --test tests/*.test.mjs`、`python3 -IB tests/gateway_test.py`、`python3 -IB tests/film_tools_test.py`。安装原生依赖后用 `FILM_TEST_ROOT="$OM" "$OM/.venv/bin/python" -IB tests/film_tools_test.py -v` 覆盖真实 schema 和检查点，OM 指 OpenMontage 根目录。

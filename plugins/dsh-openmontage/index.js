@@ -41,8 +41,15 @@ const defs = [
       rows:{type:'array',items:{type:'array',items:{type:'string'}},description:'每行字符串逐列原样代入，不转义、不执行。只用自行编写的安全值。'}
     }}}
   }],
+  ['openmontage_checkpoint','根据当前项目已校验的正式产物创建 research 到 edit 阶段原生检查点。只在真实审查通过后调用，不能代签、覆盖或跳阶段。',{
+    project,stage:{type:'string',required:true},review:{type:'string',required:true,description:'本阶段实际审查摘要'},manual:{type:'boolean',description:'逐项人工确认时设为 true'},
+    cost_snapshot:{type:'object',properties:{},additionalProperties:true,description:'只用真实 CostTracker.cost_snapshot()，未知则不传'}
+  }],
+  ['openmontage_preview','编排完成后合并运行 HyperFrames lint、validate 和关键时间点抽帧。返回项目内的拼图和原图路径；修改后只复查受影响镜头及相邻转场。预览不能代替成片审核。',{
+    project,duration,times:{type:'array',required:true,items:{type:'number'},description:'1–24 个时间点，单位秒，需覆盖动作与转场'}
+  }],
   ['openmontage_render','仅在用户已确认制作、决定使用 HyperFrames 并完成编排之后调用。对项目 hyperframes/index.html 做 lint，离线 30fps 高质量渲染到新文件，自动做技术检查并抽帧。不能替代审片、事实核对与流程检查点。',{project,mp4,duration,needsAudio}],
-  ['openmontage_review','对当前 mon5 项目已有 MP4 一次检查音视频流、尺寸帧率、解码、静音、时长、散列并抽帧；不重新渲染。需读抽帧图进行视觉审查。',{project,mp4:{...mp4,required:true},duration,needsAudio}]
+  ['openmontage_review','对当前 mon5 项目已有 MP4 一次检查音视频流、尺寸帧率、解码、静音、时长、散列并抽帧；不重新渲染。如需细看，一次传全部关键时间 focus，额外返回实片拼图。需读图进行视觉审查。',{project,mp4:{...mp4,required:true},duration,needsAudio,focus:{type:'array',items:{type:'number'},description:'1–12 个需要细看的秒数'}}]
 ]
 function run(op,args,signal) {
   signal?.throwIfAborted()
@@ -55,7 +62,7 @@ function run(op,args,signal) {
     function kill(sig){if(child.pid)try{process.kill(-child.pid,sig)}catch{}}
     function stop(){kill('SIGTERM');forced=setTimeout(()=>kill('SIGKILL'),1500);forced.unref()}
     function cancel(){cancelled=true;stop()}
-    const timer=setTimeout(()=>{timeout=true;stop()},op==='render'?840000:180000)
+    const timer=setTimeout(()=>{timeout=true;stop()},op==='render'?840000:op==='preview'?300000:180000)
     signal?.addEventListener('abort',cancel,{once:true})
     child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8')
     child.stdout.on('data',s=>{out+=s;if(out.length>262144)stop()})
@@ -79,7 +86,7 @@ function run(op,args,signal) {
 export function apply(ctx) {
   for(const [name,description,parameters] of defs) {
     ctx.tools.register(defineTool({
-      name,description,parameters,timeoutMs:name==='openmontage_render'?870000:190000,
+      name,description,parameters,timeoutMs:name==='openmontage_render'?870000:name==='openmontage_preview'?310000:190000,
       output:{schema:{type:'json'},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},
       execute:(args,exec)=>run(name.slice('openmontage_'.length),args,exec.signal)
     }))

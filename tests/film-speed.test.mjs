@@ -37,3 +37,19 @@ test('measured timings keep every cue, including repeated audio, and expose over
   assert.deepEqual(timing.cues[1],{id:'b',startMs:551,endMs:1102})
   assert.deepEqual(voiceTiming([a,{id:'c'}],10),{})
 })
+
+test('trace separates draft validation, successful field patches and visual review',()=>{
+  const rows=[]
+  const push=(type,data={})=>rows.push({type,time:rows.length,data})
+  push('turn/start')
+  push('command/done',{text:'视频制作 · film-0123456789ab'})
+  for(const [name,result] of [['openmontage_save',{saved:false,draft:true,issues:[{}]}],
+                             ['openmontage_patch',{saved:true,validated:true}],['read_image',{}]]){
+    push('tool/call',{name,callId:name})
+    push('tool/result',{message:{toolCallId:name,content:[{type:'text',text:JSON.stringify(result)}]}})
+  }
+  const [t]=profile(rows)
+  assert.equal(t.validation,1)
+  assert.equal(t.patchesSaved,1)
+  assert.equal(t.tools.read_image,1)
+})

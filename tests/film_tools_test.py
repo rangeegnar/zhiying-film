@@ -147,5 +147,54 @@ class Assembly(unittest.TestCase):
                 expand(dict(source='{{0}}{{0}}', rows=[['z'*10]]), 15)
 
 
+def brief():
+    existing = [dict(title='T', source='QA', angle='Test', what_it_covers='A') for _ in range(3)]
+    return dict(version='1.0', topic='QA', research_date='2026-01-01',
+                landscape=dict(existing_content=existing, saturated_angles=['x'], underserved_gaps=['y']),
+                data_points=[dict(claim='x', source_url='https://example.org/', credibility='primary_source')]*3,
+                audience_insights=dict(common_questions=['a','b','c'], misconceptions=[], knowledge_level='x'),
+                angles_discovered=[dict(name='x', hook='x', type='evergreen', why_now='test')]*3,
+                sources=[dict(url='https://example.org/', title='x', used_for='testing')]*5)
+
+
+class Checks(unittest.TestCase):
+    def test_preview_ranges(self):
+        from workflow import preview_times
+        self.assertEqual(preview_times([1.05,0,0.4],2), '0,0.4,1.05')
+        for points in ([], [0]*25, [True], [1,1], [-1], [2], [float('nan')]):
+            with self.assertRaises(ValueError):
+                preview_times(points,2)
+
+    @unittest.skipUnless(ROOT, 'requires local OpenMontage')
+    def test_native_checkpoint_does_not_approve_or_overwrite(self):
+        from lib.checkpoint import init_project, read_checkpoint
+        from film_artifacts import save
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for manual in (True, False):
+                project = root / ('test-' + str(int(manual)))
+                flow = 'animated-explainer'
+                init_project(project.name, title='test', pipeline_type=flow, pipeline_dir=root)
+                (project/'.dsh-openmontage').write_text(flow)
+                a = dict(stage='research', review='QA checks', manual=manual)
+                with self.assertRaises(ValueError):
+                    stagekit.checkpoint(project, a)
+                with self.assertRaises(ValueError):
+                    stagekit.checkpoint(project, dict(a, human_approved=True))
+                result = save(project, dict(artifact='research_brief', data=brief()))
+                self.assertTrue(result['saved'], result)
+                cp = stagekit.checkpoint(project, a)
+                self.assertTrue(cp['written'])
+                self.assertEqual(cp['status'], 'awaiting_human' if manual else 'completed')
+                prev = read_checkpoint(root, project.name, 'research')
+                self.assertFalse(prev['human_approved'])
+                self.assertFalse(stagekit.checkpoint(project, dict(a, manual=False))['written'])
+                self.assertEqual(read_checkpoint(root, project.name, 'research'), prev)
+                self.assertFalse((project / project.name).exists())
+                if manual:
+                    with self.assertRaisesRegex(ValueError, '上游'):
+                        stagekit.checkpoint(project, dict(a, stage='proposal'))
+
+
 if __name__ == '__main__':
     unittest.main()

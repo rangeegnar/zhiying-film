@@ -242,14 +242,76 @@ def inspect_video(args,p,v):
                 decode_ok=True,technical_pass=not problems,issues=problems,review_sheet=contact,
                 next='使用 read_image 审阅抽帧，并核对音画同步和事实。技术检查不等于最终审片。')
 
-def render(args,p,v):
+def preview_times(times, duration):
+    require(isinstance(times,list) and 1<=len(times)<=24,'请指定 1–24 个抽帧时间（秒）')
+    require(all(type(t) in (float,int) and 0<=t<duration for t in times),'时间须在片长内')
+    pts=sorted({round(t,3) for t in times})
+    require(len(pts)==len(times) and pts[-1]<duration,'时间重复或越界（毫秒精度）')
+    return ','.join(f'{t:g}' for t in pts)
+
+
+def focus_sheet(args,p,v,report):
+    """Extra spot checks on the delivered MP4, never in place of the full review."""
+    points=preview_times(args['focus'],report['seconds']).split(',')
+    require(len(points)<=12,'单次细看最多 12 帧')
+    folder=local(p/'artifacts/om-review',BASE)
+    tag=hashlib.sha256(','.join(points).encode()).hexdigest()[:16]
+    sheet=local(folder/(report['sha256'][:20]+'-'+tag+'.jpg'),BASE)
+    if not sheet.exists():
+        # One seek at a time: bound decoder memory even on high-core WSL hosts.
+        with tempfile.TemporaryDirectory() as t:
+            ff=[BIN/'ffmpeg','-nostdin','-v','error','-protocol_whitelist','file']
+            for i,point in enumerate(points):
+                dst=Path(t)/f'{i:02d}.png'
+                run(ff+['-ss',point,'-threads','2','-i',v,'-frames:v','1',
+                    '-vf','scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2',dst],10)
+                require(dst.is_file(),'时间点无有效画面，请稍向前移动：'+point)
+            tmp=Path(t)/'grid.jpg'
+            tile=f'tile={min(3,len(points))}x{math.ceil(len(points)/3)}:nb_frames={len(points)}'
+            run(ff+['-i',Path(t)/'%02d.png','-vf',tile,'-frames:v','1','-q:v','2',tmp],12)
+            output(sheet,tmp.read_bytes())
+    return dict(review_detail=rel(sheet),detail_seconds=points)
+
+
+def preview(args,p):
+    """Keep all evidence in the project; /tmp is not shared across DSH tools."""
+    src=composition(p)
+    times=preview_times(args.get('times'),args.get('duration',3600))
+    cli=BIN/'hyperframes'
+    folder=local(p/'artifacts/om-preview'/uuid.uuid4().hex[:14],BASE)
+    folder.mkdir(parents=True,exist_ok=False)
+    checks={}
+    for action in ('lint','validate'):
+        out,err=run([cli,action,'.'],90,src)
+        report=(out+'\n'+err).strip()
+        output(folder/(action+'.txt'),report.encode())
+        checks[action]=report[-1500:]
+    run([cli,'snapshot','.','--at',times,'--no-end','-o',folder],100,src)
+    sheets=[];frames=[]
+    for f in sorted(folder.iterdir()):
+        local(f,BASE)
+        if not f.is_file() or not f.stat().st_size:continue
+        if re.fullmatch(r'contact-sheet(?:-\d+)?\.jpg',f.name):sheets.append(rel(f))
+        if re.fullmatch(r'frame-\d+-at-[0-9.]+s\.png',f.name):frames.append(rel(f))
+    require(len(frames)==len(args['times']),'抽帧数量不符；请检查 '+rel(folder))
+    return dict(times=times,checks=checks,folder=rel(folder),sheets=sheets,frames=frames,
+        next='同轮用 read_image 查看全部预览拼图；可疑处看对应原图。修正后复查，最终仍须审查成片。')
+
+
+def composition(p):
     from film_assemble import pending
     require(not pending(p),'还有编排草稿，请先确认生成完整编排')
     src=local(p/'hyperframes',BASE)
     index=local(src/'index.html',BASE)
     require(index.is_file(),'缺少 hyperframes/index.html')
-    require(not v.exists(),'成片已存在，换一个文件名，禁止覆盖')
     require(not any(k.is_symlink() for k in src.rglob('*') if '.hyperframes' not in k.parts),'合成素材不能使用软链接')
+    return src
+
+
+def render(args,p,v):
+    src=composition(p)
+    index=local(src/'index.html',BASE)
+    require(not v.exists(),'成片已存在，换一个文件名，禁止覆盖')
     if args.get('needsAudio',True):
         require(re.search(r'<(?:audio|video)\b',index.read_text(),re.I),'没有检测到音视频元素，请先接入配音或确认需要无声视频')
     cli=BIN/'hyperframes'
@@ -274,12 +336,19 @@ def main(op,args):
         if op=='assemble':
             from film_assemble import assemble
             return assemble(p, args)
+        if op=='checkpoint':
+            return stagekit.checkpoint(p,args)
         if op=='stage':
             return stagekit.stage_info(ROOT, stagekit.manifest_for(p), args.get('stage'),
                                        args.get('artifact'), args.get('guide') is True)
         if op=='voice':return voice(args,p)
+        if op=='preview':return preview(args,p)
         v=media(args,p)
-        if op=='review':return inspect_video(args,p,v)
+        if op=='review':
+            report=inspect_video(args,p,v)
+            if 'focus' in args:
+                report.update(focus_sheet(args,p,v,report))
+            return report
         if op=='render':return render(args,p,v)
         raise ValueError('未注册的工具')
 

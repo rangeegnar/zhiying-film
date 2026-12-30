@@ -6,7 +6,7 @@ export function profile(rows,now=Date.now()){
   const turns=[]
   let t,step,call
   for(const {type,time,data:d={}} of rows){
-    if(type==='turn/start'){t={start:time,steps:0,modelMs:0,toolMs:0,errors:0,validation:0,tools:{},slow:[]};step=call=null}
+    if(type==='turn/start'){t={start:time,steps:0,modelMs:0,toolMs:0,errors:0,validation:0,tools:{},slow:[],patchesSaved:0};step=call=null}
     if(!t)continue
     if(type==='command/done'&&/^视频制作 · film-[0-9a-f]{12}/.test(d.text||''))turns.push(t)
     if(type==='step/start'){step=time;t.steps++}
@@ -22,13 +22,17 @@ export function profile(rows,now=Date.now()){
       // Count time with any tool pending once, even if tools overlap.
       call??={start:time,ids:new Set()}
       call.ids.add(d.callId)
-      const name=/^(openmontage_[a-z_]+|bash|write|edit|read|web_fetch)$/.test(d.name)?d.name:'other'
+      if(d.name==='openmontage_patch')(call.patches??=new Set()).add(d.callId)
+      const name=/^(openmontage_(?:prepare|stage|save|patch|checkpoint|assemble|preview|review|render|voice)|bash|write|edit|read|read_image|web_fetch)$/.test(d.name)?d.name:'other'
       t.tools[name]=(t.tools[name]||0)+1
     }
     if(type==='tool/result'){
       const msg=d.message||{}
       const text=Array.isArray(msg.content)?msg.content.filter(c=>c.type==='text').map(c=>c.text).join('\n'):''
-      const validation=/jsonschema.exceptions.ValidationError:|"status"\s*:\s*"needs_patch"/.test(text)
+      let result
+      if(/^\s*\{/.test(text))try{result=JSON.parse(text)}catch{}
+      if(result?.saved===true&&result.validated===true&&call?.patches?.has(msg.toolCallId))t.patchesSaved++
+      const validation=(result?.draft===true&&Array.isArray(result.issues))||/jsonschema\.exceptions\.ValidationError:|"status"\s*:\s*"needs_patch"/.test(text)
       if(validation)t.validation++
       if(validation||msg.isError||text.includes('Traceback (most recent call last):'))t.errors++
       if(call?.ids.delete(msg.toolCallId)&&!call.ids.size){t.toolMs+=time-call.start;call=null}
@@ -54,6 +58,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     if(report!==previous)console.log(report)
     previous=report
   }
-  show()
-  if(process.argv.includes('--follow'))setInterval(()=>{try{show()}catch{console.error('Incomplete session snapshot; retrying.')}},10000)
+  if(process.argv.includes('--follow')){
+    const sample=()=>{try{show()}catch{console.error('Session snapshot unavailable; retrying.')}}
+    sample()
+    setInterval(sample,10000)
+  }else{
+    try{show()}catch{console.error('Cannot read this session snapshot.');process.exitCode=1}
+  }
 }

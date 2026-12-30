@@ -9,7 +9,7 @@ import tempfile
 import time
 
 MENU_TTL = 600
-MENU_VERSION = 1
+MENU_VERSION = 2
 
 
 def fingerprint(root):
@@ -38,11 +38,20 @@ def provider_summary():
         summary = registry.provider_menu_summary()
     if not isinstance(summary.get('composition_runtimes'), dict):
         raise ValueError('Provider menu unavailable')
-    # Whitelist capability names/counts. Never cache the environment, the raw
+    # Whitelist public registry fields. Never cache the environment, the raw
     # support envelope, credentials or text captured from a provider.
-    caps = [{k: row[k] for k in ('capability', 'configured', 'total', 'available_providers') if k in row}
+    caps = [{k: row[k] for k in ('capability', 'configured', 'total', 'available_providers', 'unavailable_providers') if k in row}
             for row in summary.get('capabilities', []) if isinstance(row, dict)]
-    return {'runtimes': summary['composition_runtimes'], 'capabilities': caps}
+    # Provider availability already maps each capability to the vendors.
+    # Group installation shortcuts instead of repeating a row per tool.
+    offers = {}
+    for row in summary.get('setup_offers', []):
+        if isinstance(row, dict) and row.get('provider'):
+            offers.setdefault(row.get('kind') or 'setup', set()).add(row['provider'])
+    offers = {kind: sorted(vendors) for kind, vendors in offers.items()}
+    warnings = summary.get('runtime_warnings') or []
+    return {'runtimes': summary['composition_runtimes'], 'capabilities': caps,
+            'setup_offers': offers, 'runtime_warnings': [str(w) for w in warnings]}
 
 
 def preflight(root, refresh=False, *, probe=provider_summary, store=None):
@@ -61,12 +70,15 @@ def preflight(root, refresh=False, *, probe=provider_summary, store=None):
             if not target.is_symlink() and target.stat().st_size <= 65536:
                 row = json.loads(target.read_bytes())
                 if (isinstance(row, dict) and row.get('key') == key
-                        and 0 <= time.time() - row['time'] < MENU_TTL and isinstance(row['menu'], dict)):
+                        and 0 <= time.time() - row['time'] < MENU_TTL and isinstance(row['menu'], dict)
+                        and isinstance(row['menu'].get('runtimes'), dict) and row['menu']['runtimes']):
                     return dict(row['menu'], cached=True)
         except (OSError, ValueError, KeyError, TypeError):
             pass
     try:
         result = probe()
+        if not isinstance(result.get('runtimes'), dict) or not result['runtimes']:
+            raise ValueError('Missing composition runtimes')
     except Exception as exc:
         return {'cached': False, 'unavailable': type(exc).__name__,
                 'action': '能力清单失败；先诊断或刷新，不推断可用性。'}
@@ -112,6 +124,10 @@ def stage_info(root, manifest, name, artifact=None, guide=False):
     result = {k: stage[k] for k in ('name', 'required_artifacts_in', 'produces',
               'checkpoint_required', 'human_approval_default', 'review_focus',
               'success_criteria', 'sub_stages') if k in stage}
+    if stage.get('checkpoint_required') or name == 'research':
+        from lib.checkpoint import CHECKPOINT_SCHEMA_PATH
+        fields = json.loads(CHECKPOINT_SCHEMA_PATH.read_bytes())['properties']
+        result['cost_snapshot_schema'] = contract(fields['cost_snapshot'])
     if skill:
         path = root / 'skills' / (skill + '.md')
         if not path.resolve().is_relative_to((root / 'skills').resolve()):
@@ -132,3 +148,71 @@ def manifest_for(project):
     if flow not in list_pipelines():
         raise ValueError('项目流程不存在')
     return load_pipeline_readonly(flow)
+
+
+def checkpoint(project, args):
+    """Create a planning checkpoint from validated files, never sign or replace one."""
+    from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS, write_checkpoint, read_checkpoint
+    from lib.pipeline_loader import get_stage_order, get_stage_human_approval_default
+    from schemas.artifacts import ARTIFACT_NAMES, validate_artifact
+    from film_artifacts import checked, digest, read
+
+    stage = args.get('stage')
+    manifest = manifest_for(project)
+    order = get_stage_order(manifest)
+    if stage not in order or stage not in ('research', 'proposal', 'script', 'scene_plan', 'assets', 'edit'):
+        raise ValueError('仅支持前期和剪辑检查点，其他阶段请遵循原生审片及交付流程')
+    if set(args) - {'stage', 'project', 'review', 'manual', 'cost_snapshot'}:
+        raise ValueError('不能传入审批或状态')
+    review = args.get('review')
+    if not isinstance(review, str) or not review.strip():
+        raise ValueError('请先按阶段规范完成审查，传入真实审查摘要')
+    flow = (project / '.dsh-openmontage').read_text()
+    identity = json.loads(read(project / 'project.json'))
+    if identity.get('project_id') != project.name or identity.get('pipeline_type') != flow:
+        raise ValueError('项目标识不一致')
+    manual = args.get('manual') is True or identity.get('checkpoint_policy') == 'manual_all'
+    for name in order[:order.index(stage)+1]:
+        path = checked(project / ('checkpoint_' + name + '.json'))
+        if path.exists() and name == stage:
+            old = read_checkpoint(project.parent, project.name, stage)
+            return dict(written=False, existing=True, status=old['status'],
+                        action='已存在原生记录，不重复写入。审批或修订须遵守原生流程。')
+        if path.exists():
+            prior = read_checkpoint(project.parent, project.name, name)
+            manual |= prior.get('checkpoint_policy') == 'manual_all'
+            if prior.get('human_approval_required') and not prior.get('human_approved'):
+                raise ValueError('请先完成上游人工确认：' + name)
+    # Native code opens these files by name. Do not follow links or truncate
+    # existing temp files. A pre-existing checkpoint is never overwritten.
+    temp = checked(project / ('checkpoint_' + stage + '.json.tmp'))
+    if temp.exists():
+        raise ValueError('有未完成的原生写入')
+    log = checked(project / 'decision_log.json')
+    if log.exists() and log.stat().st_nlink != 1:
+        raise ValueError('无效决策日志')
+    row = next(r for r in manifest['stages'] if r['name'] == stage)
+    names = list(dict.fromkeys([CANONICAL_STAGE_ARTIFACTS[stage], *row.get('produces', [])]))
+    artifacts = {}
+    for name in names:
+        if name not in ARTIFACT_NAMES:
+            raise ValueError('此产物需要原生检查点流程')
+        raw = read(project / 'artifacts' / (name + '.json'))
+        if not raw:
+            raise ValueError('缺少阶段产物：' + name)
+        draft = read(project / '.film-drafts' / (name + '.json'))
+        if draft and json.loads(draft)['base'] == digest(raw):
+            raise ValueError('尚有待修正的产物：' + name)
+        doc = json.loads(raw)
+        validate_artifact(name, doc)
+        artifacts[name] = doc
+    if stage == 'proposal' and artifacts['proposal_packet']['approval']['status'] != 'pending':
+        raise ValueError('已有提案决策，请走原生审批流程')
+    gated = manual or get_stage_human_approval_default(manifest, stage) is not False
+    status = 'awaiting_human' if gated else 'completed'
+    write_checkpoint(project.parent, project.name, stage, status, artifacts, pipeline_type=flow,
+                     checkpoint_policy='manual_all' if manual else 'guided',
+                     human_approval_required=gated, review={'summary': review},
+                     cost_snapshot=args.get('cost_snapshot'))
+    return dict(written=True, stage=stage, status=status,
+                action='展示成果，结束本轮并等待用户批准。' if gated else '继续按原生流程制作。')
