@@ -150,6 +150,23 @@ def manifest_for(project):
     return load_pipeline_readonly(flow)
 
 
+def field_index(schemas):
+    """Index only unconditional required fields; full schemas still decide validity."""
+    out = {}
+    for name, schema in schemas.items():
+        def visit(item, path, depth):
+            if not isinstance(item, dict) or depth > 3 or len(out) >= 32:
+                return
+            if item.get("required"):
+                out[path] = item["required"]
+            for key in item.get("required", []):
+                visit(item.get("properties",{}).get(key), path+"."+key, depth+1)
+            if "items" in item:
+                visit(item["items"], path+"[]", depth+1)
+        visit(schema,name,0)
+    return out
+
+
 def fit_packet(stage, envelope=None):
     # Keep the validation contracts inline. If a skill is too long, expose the
     # real workspace path, never a private spill file or a truncated JSON value.
@@ -180,6 +197,9 @@ def next_packet(root, project, manifest, stage=None):
         return None
     result = stage_info(root, manifest, name, guide=True)
     schemas = {k:contract(load_schema(k)) for k in result.get('produces',[]) if k in ARTIFACT_NAMES}
+    # A director skill may discuss optional fields at length. List the actual
+    # required item keys first so each array element can be checked before send.
+    result = dict(required_fields=field_index(schemas), **result)
     result['contracts'] = schemas
     from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS
     primary = CANONICAL_STAGE_ARTIFACTS.get(name)

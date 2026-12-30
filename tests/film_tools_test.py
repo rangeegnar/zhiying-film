@@ -82,6 +82,22 @@ class Stage(unittest.TestCase):
 
 
 class JsonPatch(unittest.TestCase):
+    def test_required_item_keys_are_explicit_and_patchable(self):
+        from film_artifacts import problems, edit
+        schema = {'type':'object','required':['rows'],
+            'properties':{'rows':{'type':'array','items':{'type':'object',
+                'required':['start_seconds','end_seconds','x/y~z']}}}}
+        doc = {'rows':[{},{}]}
+        index = stagekit.field_index({'sample':schema})
+        self.assertEqual(index['sample.rows[]'],['start_seconds','end_seconds','x/y~z'])
+        issues,_ = problems(schema,doc)
+        self.assertEqual(len(issues),6)
+        self.assertEqual(issues[-1]['path'],'/rows/1/x~1y~0z')
+        self.assertEqual(doc['rows'],[{},{}])
+        edit(doc,schema,[dict(path=i['path'],value=j) for j,i in enumerate(issues)])
+        self.assertFalse(problems(schema,doc)[0])
+        self.assertEqual(doc['rows'][1]['x/y~z'],5)
+
     def test_pointer_is_not_a_path_or_a_wildcard(self):
         from film_artifacts import assign
         obj = {'a/b': [{'~': 2}]}

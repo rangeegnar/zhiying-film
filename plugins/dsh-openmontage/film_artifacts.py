@@ -59,6 +59,13 @@ def problems(schema, data):
         route = list(e.absolute_path)
         rule = e.validator
         actual = e.instance
+        if rule == "required" and isinstance(actual, dict):
+            # jsonschema reports the parent. Give the exact writable target;
+            # never send a replacement object or synthesize missing values.
+            missing = next((k for k in e.validator_value if k not in actual and
+                            e.message == f"{k!r} is a required property"), None)
+            if missing is not None:
+                route.append(missing)
         if rule == 'enum' and isinstance(actual, str) and len(actual) <= 80:
             pattern = pointer('*' if isinstance(k, int) else k for k in route)
             key = (pattern, rule, actual, json.dumps(e.validator_value))
@@ -162,7 +169,7 @@ def save(project, args, patch=False):
         data = encode(dict(base=base, data=doc))
         write(draft, data)
         return dict(saved=False, draft=True, revision=digest(data), issues=issues,
-                    action='用 openmontage_patch 修复。issue 只批改所示同值错误；单处用具体 path。')
+                    action='只用 openmontage_patch 传 revision 和 changes。required 的 path 已指向缺失字段本身，每项传 path 和 value，勿替换父对象。issue 仅适用于同值枚举。')
     validate_artifact(name, doc)
     data = encode(doc)
     write(dest, data)
