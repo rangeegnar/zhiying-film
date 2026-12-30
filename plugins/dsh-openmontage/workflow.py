@@ -144,14 +144,13 @@ def prepare(args):
         report.update(project=rel(p),created=created,checkpoints=[k for k in stages if (p/('checkpoint_'+k+'.json')).is_file()])
         if src:report['paper']=extract(src,p)
         report['first_stage']=stagekit.next_packet(ROOT,p,manifest)
-        if created:
-            report['agent_guide']=(ROOT/'AGENT_GUIDE.md').read_text(encoding='utf-8')
-            source=ROOT/'pipeline_defs'/(flow+'.yaml')
-            if source.is_file():
-                report['pipeline_manifest']=source.read_text(encoding='utf-8')
-            else:
-                report['pipeline_manifest']=manifest
-        report['next_action']='按 agent_guide 使用本预检及 first_stage，不重复检索。先向用户报告能力与审批选择。'
+        # Native DSH spills long tool messages at 50k. The attachment is a
+        # single-line JSON file and isn't visible to the isolated shell.
+        report['agent_guide']='AGENT_GUIDE.md'
+        source=ROOT/'pipeline_defs'/(flow+'.yaml')
+        report['pipeline_manifest']=str(source.relative_to(ROOT)) if source.is_file() else manifest
+        report['next_action']='用 read 一轮并行读取 agent_guide、pipeline_manifest 及必读技能文件。first_stage 已含当前导演要求与约束，不重复请求。'
+        stagekit.fit_packet(report.get('first_stage'),report)
     return report
 
 def synth(payload):

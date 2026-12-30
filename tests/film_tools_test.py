@@ -16,6 +16,25 @@ if ROOT:
     sys.path.append(ROOT)
 
 
+class PacketSize(unittest.TestCase):
+    def test_utf8_budget_keeps_json_intact_and_links_large_sources(self):
+        stage = dict(guide='需' * 9000, skill='skills/example.md',
+                     contracts={'small':{'type':'object'}, 'big':{'enum':['图' * 14500]}})
+        report = dict(paper={'text':'x'*2300}, first_stage=stage)
+        stagekit.fit_packet(stage, report)
+        self.assertNotIn('guide',stage)
+        self.assertEqual(stage['read_skill'],stage['skill'])
+        self.assertEqual(stage['schema_files'],{'big':'schemas/artifacts/big.schema.json'})
+        self.assertIn('small',stage['contracts'])
+        self.assertLess(len(json.dumps(report,ensure_ascii=False).encode()),44000)
+
+    def test_small_packets_remain_inline(self):
+        stage=dict(guide='short',skill='skills/example.md',contracts={'abc':{}})
+        initial=stage.copy()
+        stagekit.fit_packet(stage)
+        self.assertEqual(stage,initial)
+
+
 class Preflight(unittest.TestCase):
     def test_cache_invalidation_and_no_error_caching(self):
         with tempfile.TemporaryDirectory() as d:
@@ -191,6 +210,9 @@ class Checks(unittest.TestCase):
                     cp = saved['checkpoint']
                     self.assertEqual(cp['next_stage']['name'],'proposal')
                     self.assertIn('decision_log',cp['next_stage']['contracts'])
+                    self.assertEqual(cp['next_stage']['save_order'],['decision_log','proposal_packet'])
+                    self.assertEqual(cp['next_stage']['submit_review_with'],'proposal_packet')
+                    self.assertIn('pending',cp['next_stage']['submission_rule'])
                 self.assertTrue(cp['written'])
                 self.assertEqual(cp['status'], 'awaiting_human' if manual else 'completed')
                 prev = read_checkpoint(root, project.name, 'research')

@@ -153,7 +153,7 @@ def save(project, args, patch=False):
     if (doc.get('human_approved') or
             (name == 'proposal_packet' and isinstance(doc.get('approval'), dict)
              and doc['approval'].get('status') not in (None, 'pending'))):
-        raise ValueError('本工具不能签署审批；用原生审批流程')
+        raise ValueError('本工具不能签署审批；提案仅传 approval={"status":"pending"}，由原生流程记录真实授权。')
     if name == 'proposal_packet' and published is not None:
         if json.loads(published).get('approval', {}).get('status') != 'pending':
             raise ValueError('已有审批记录，须先走原生修订流程')

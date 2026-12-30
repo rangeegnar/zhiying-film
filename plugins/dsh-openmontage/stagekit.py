@@ -150,6 +150,26 @@ def manifest_for(project):
     return load_pipeline_readonly(flow)
 
 
+def fit_packet(stage, envelope=None):
+    # Keep the validation contracts inline. If a skill is too long, expose the
+    # real workspace path, never a private spill file or a truncated JSON value.
+    if not stage:
+        return
+    payload = envelope if envelope is not None else stage
+    def large():
+        return len(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()) > 44000
+    if large() and stage.get('skill') and stage.get('guide'):
+        del stage['guide']
+        stage['read_skill'] = stage['skill']
+    if large() and stage.get('contracts'):
+        contracts = stage['contracts']
+        for key in sorted(list(contracts),key=lambda k:len(json.dumps(contracts[k])),reverse=True):
+            stage.setdefault('schema_files',{})[key]='schemas/artifacts/'+key+'.schema.json'
+            del contracts[key]
+            if not large():
+                break
+
+
 def next_packet(root, project, manifest, stage=None):
     """Return the next director and related contracts in a single tool response."""
     from lib.checkpoint import get_next_stage
@@ -161,6 +181,16 @@ def next_packet(root, project, manifest, stage=None):
     result = stage_info(root, manifest, name, guide=True)
     schemas = {k:contract(load_schema(k)) for k in result.get('produces',[]) if k in ARTIFACT_NAMES}
     result['contracts'] = schemas
+    from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS
+    primary = CANONICAL_STAGE_ARTIFACTS.get(name)
+    if primary in schemas:
+        result['save_order'] = [k for k in schemas if k != primary] + [primary]
+        result['submit_review_with'] = primary
+    if name == 'proposal':
+        result['submission_rule'] = ('先单独保存 decision_log，再保存 proposal_packet 并附 review。'
+            'approval.status 只能传 pending，不传 user_notes 或 approved_budget_usd。'
+            'production_plan 必须有 render_runtime。仅由审批方处理授权，不可以替用户签字。')
+    fit_packet(result)
     return result
 
 
