@@ -1,4 +1,4 @@
-"""Reuse V1 artwork and timing for a director-authored HyperFrames cut."""
+"""Preserve the approved timeline; the director can replace any or all artwork."""
 from html import escape
 import hashlib
 import json
@@ -6,14 +6,14 @@ from pathlib import Path
 import re
 
 from film_artifacts import checked, read, write, encode
-from film_draft import SIZES, frame_layers, path_data, instructions, need
+from film_draft import SIZES, figure_layout, frame_layers, path_data, instructions, need
 
 
 def fingerprint(sections, scenes):
     return hashlib.sha256(json.dumps([sections,scenes], sort_keys=True).encode()).hexdigest()
 
 
-def build(sections, scenes, args):
+def build(sections, scenes, args, *, figures=None, rebuild=frozenset()):
     """Every part derives from the approved script or actual motion data."""
     w,h = SIZES[args['format']]
     art,clips = instructions(sections, scenes, args)
@@ -35,10 +35,24 @@ text-align:center;font-size:{54 if w>1200 else 42}px;font-weight:600;z-index:20}
     for i,scene in enumerate(scenes,1):
         a,b = scene['start_seconds'],scene['end_seconds']
         shot = shots[scene['id']]
-        content = [f'<svg class="shot clip" id="s{i}" viewBox="0 0 {w} {h}" data-start="{a}" '
-                   f'data-duration="{b-a:.4f}" data-track-index="1" xmlns="http://www.w3.org/2000/svg">',
-                   f'<rect width="{w}" height="{h}" fill="{shot["background"]}"/>']
-        layers=frame_layers(shot['layers'],symbols,w,h,shot.get('exact',False))
+        frame = (f'<svg class="shot clip" id="s{i}" viewBox="0 0 {w} {h}" data-start="{a}" '
+                 f'data-duration="{b-a:.4f}" data-track-index="1" xmlns="http://www.w3.org/2000/svg">')
+        if i in rebuild:
+            # Only the timed container survives. Don't hide old layers under the new ones.
+            out[f'scene{i}'] = frame+'\n'
+            out[f'rebuild{i}'] = ''
+            out[f'end{i}'] = '</svg>\n'
+            continue
+        content = [frame, f'<rect width="{w}" height="{h}" fill="{shot["background"]}"/>']
+        if 'figure' in shot:
+            key = shot['figure']
+            need(figures and key in figures, '缺少已核验的论文图')
+            x,y,fw,fh,dy = figure_layout(shot, figures[key][2], w,h)
+            content.append(f'<g id="s{i}figure" data-move="{x} {y} {x} {y+dy}">'
+                           f'<image href="{key}.png" width="{fw}" height="{fh}" '
+                           f'preserveAspectRatio="xMidYMid meet"/></g>')
+        layers=frame_layers(shot.get('layers',[]),symbols,w,h,shot.get('exact',False),
+                            on_figure='figure' in shot)
         for n,(layer,shape,pos) in enumerate(layers,1):
             x,y,x2,y2 = pos
             content.append(f'<g id="s{i}l{n}" fill="{layer["color"]}" data-move="{x} {y} {x2} {y2}">')
@@ -122,15 +136,23 @@ def seed(project, request):
 
 def install(project,request,args,sections,scenes,bin_dir):
     from film_assemble import assemble
+    from film_figures import selected, stage
     name=request['fromRough']
     dest=checked(project/'hyperframes')
     need(args['approvalKey']==fingerprint(sections,scenes),'分镜或脚本已变化，须重新核对初稿')
-    parts,clips=build(sections,scenes,args)
+    names = {b['id'] for b in request['blocks']}
+    rebuild = {i for i in range(1,len(scenes)+1) if f'rebuild{i}' in names}
+    keep = {s['id'] for i,s in enumerate(scenes,1) if i not in rebuild}
+    figures = selected(project, (s for s in args['shots'] if s['id'] in keep))
+    for key,(entry,_,_) in figures.items():
+        need(args.get('figureHashes',{}).get(key)==entry['sha256'], '初稿引用的论文图已变化')
+    parts,clips=build(sections,scenes,args,figures=figures,rebuild=rebuild)
     changed=set()
     for block in request['blocks']:
         key=block['id']
-        need(key in parts and not parts[key] and key not in changed and block.get('source','').strip(),
-             '初次只补充 look(CSS)、detail1…N(SVG) 或 motion(GSAP)；不能覆盖基底')
+        need(key in parts and re.fullmatch(r'look|motion|(?:detail|rebuild)[1-9][0-9]*',key)
+             and key not in changed and block.get('source','').strip(),
+             '初次用 look、motion、detailN 或 rebuildN。同一镜不能既增强又重构')
         changed.add(key)
         parts[key]=block['source']
     need(changed,'请补充本片独有的精修内容')
@@ -148,6 +170,7 @@ def install(project,request,args,sections,scenes,bin_dir):
             from workflow import output
             output(target,data)
     copy_once(vendors[-1],dest/'gsap.min.js')
+    stage(project, figures)
     for _,filename in clips:
         source=checked(project/'assets/audio'/Path(filename).name)
         need(re.fullmatch(r'cloud-[a-f0-9]{28}\.mp3',source.name),'非法配音素材')
@@ -155,5 +178,5 @@ def install(project,request,args,sections,scenes,bin_dir):
              '已确认的音频发生变化')
         copy_once(source,dest/source.name)
     result=assemble(project,dict(blocks=[dict(id=k,source=v) for k,v in parts.items()],
-                                 draft=request.get('draft') is True))
-    return dict(result,base=name,editable=list(parts),changed=sorted(changed))
+                                 figureIds=request.get('figureIds',[]),draft=request.get('draft') is True))
+    return dict(result,base=name,editable=list(parts),changed=sorted(changed),rebuilt=sorted(rebuild))

@@ -91,6 +91,29 @@ class Draft(unittest.TestCase):
         self.assertEqual(blocks['detail1'],'')
         self.assertFalse(clips)
 
+    def test_rebuild_replaces_only_the_chosen_visuals(self):
+        from film_refine import build
+        sections, scenes, args = design()
+        scenes[0]['end_seconds'] = 2
+        scenes.append(dict(id='two', start_seconds=2, end_seconds=5))
+        args['shots'].append(dict(args['shots'][0], id='two'))
+        args.update(needsAudio=True, tracks={
+            'speech':dict(text=sections[0]['text'],seconds=4.7,file='clip.mp3')})
+        base,_ = build(sections, scenes, args)
+        mixed,_ = build(sections, scenes, args, rebuild={2})
+        fresh,_ = build(sections, scenes, args, rebuild={1,2})
+        self.assertEqual(mixed['scene1'],base['scene1'])
+        self.assertIn('detail1', mixed)
+        self.assertIn('rebuild2', mixed)
+        self.assertNotIn('detail2', mixed)
+        self.assertIn('data-start="2"',mixed['scene2'])
+        self.assertNotIn('data-move',mixed['scene2'])
+        self.assertNotIn('<path', ''.join(fresh.values()))
+        for key in ('captions','voice','timeline'):
+            self.assertTrue(base[key])
+            self.assertEqual(base[key],mixed[key])
+            self.assertEqual(base[key],fresh[key])
+
     def test_voice_must_match_and_fit(self):
         sections,scenes,args=design()
         args.update(needsAudio=True)

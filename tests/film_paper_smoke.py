@@ -1,6 +1,7 @@
 """Optional native-library checks: python -IB tests/film_paper_smoke.py (no account)."""
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 import sys
@@ -115,11 +116,73 @@ class Paper(unittest.TestCase):
         with self.assertRaises(ValueError):
             film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
 
+    def test_editable_seed_reuses_enhances_and_rebuilds(self):
+        import film_refine
+        import film_figures
+        from film_assemble import assemble
+        sections, scenes, args = self.mixed()
+        assets = film_figures.selected(self.p, args['shots'])
+        hashes = {k:v[0]['sha256'] for k,v in assets.items()}
+        seed = film_refine.save_motion(self.p,'rough-v1.mp4',sections,scenes,args,hashes)
+        source = json.loads(seed.read_bytes())
+        a,b = list(assets)
+        request = dict(fromRough='rough-v1.mp4',blocks=[
+            dict(id='detail1',source='<circle id="mark" cx="50" cy="50" r="10"/>'),
+            dict(id='rebuild2',source='<rect id="fresh" width="100%" height="100%" fill="green"/>'),
+            dict(id='rebuild5',source='<rect width="100%" height="100%" fill="navy"/>')])
+        cli = Path(shutil.which('hyperframes')).parent
+        import workflow
+        def install(req):
+            with patch.object(workflow,'BASE',self.p.parent):
+                return film_refine.install(self.p,req,source,sections,scenes,cli)
+        for invalid in ('voice','scene1','detail2','rebuild2','rebuild0','rebuild6'):
+            with self.assertRaises(ValueError):
+                install(dict(request,blocks=request['blocks']+[dict(id=invalid,source='bad')]))
+        source['figureHashes'][a]='f'*64
+        with self.assertRaises(ValueError):
+            install(request)
+        source['figureHashes'][a]=hashes[a]
+        result = install(request)
+        dest = self.p/'hyperframes'
+        html = (dest/'index.html').read_text()
+        self.assertIn('id="mark"',html)
+        self.assertIn('id="fresh"',html)
+        self.assertIn('data-start="1"',html)
+        self.assertIn('Fixture',html)
+        self.assertEqual(html.count(a+'.png'),2)
+        self.assertEqual((dest/(a+'.png')).read_bytes(),assets[a][1])
+        self.assertFalse((dest/(b+'.png')).exists())
+        self.assertNotIn(b+'.png',html)
+        self.assertNotIn('>label</text>',html)
+        self.assertTrue(assemble(self.p,dict(revision='stale',blocks=[]))['conflict'])
+        changed = request['blocks'][1]['source'].replace('green','olive')
+        update = dict(revision=result['revision'],blocks=[dict(id='rebuild2',source=changed)])
+        self.assertTrue(assemble(self.p,update)['published'])
+        self.assertEqual((dest/'index.html').read_text(),html.replace('green','olive'))
+
     def test_candidate_budget(self):
         self.paper()
         with patch.object(film_figures, 'MAX_IMAGES', 1):
             report = self.extract()['figures']
         self.assertEqual((report['count'], report['limit']), (1, 'count'))
+
+    def test_free_composition_can_use_a_figure_without_a_draft(self):
+        from film_assemble import assemble
+        _,_,args = self.mixed()
+        key = args['shots'][0]['figure']
+        target = self.p/'hyperframes'/(key+'.png')
+        data = film_figures.load(self.p,key)[1]
+        blocks = [dict(id='custom',source=f'<img src="{key}.png">')]
+        with self.assertRaises(ValueError):
+            assemble(self.p,dict(figureIds=['../input/test.pdf'],blocks=blocks))
+        self.assertFalse(target.exists())
+        result = assemble(self.p,dict(figureIds=[key],blocks=blocks))
+        self.assertTrue(result['published'])
+        self.assertEqual(target.read_bytes(),data)
+        target.write_bytes(b'hand-edited')
+        with self.assertRaises(ValueError):
+            assemble(self.p,dict(revision=result['revision'],figureIds=[key],blocks=blocks))
+        self.assertEqual(target.read_bytes(),b'hand-edited')
 
     def test_figure_inputs_keep_audio_stream_and_portrait_duration(self):
         import film_draft

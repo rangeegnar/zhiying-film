@@ -148,6 +148,12 @@ def selected(project, shots):
     return result
 
 
+def stage(project, figures):
+    """Only verified bytes cross into the composition. Never clobber hand-edited assets."""
+    for key, (_,data,_) in figures.items():
+        _publish(project/'hyperframes'/(key+'.png'), data)
+
+
 def _sheet(project, items):
     import pymupdf as pdf
     with pdf.open() as thumbs:

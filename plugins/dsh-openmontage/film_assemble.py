@@ -76,6 +76,12 @@ def assemble(project, args):
         raise ValueError('块数据过大')
     if digest(read(index)) != old:
         raise ValueError('编排已被外部修改')
+    if 'figureIds' in args:
+        from film_figures import MAX_IMAGES, selected, stage
+        ids = args['figureIds']
+        if not isinstance(ids,list) or len(ids)>MAX_IMAGES:
+            raise ValueError('请传本项目论文图 ID 列表')
+        stage(project, selected(project, ({'figure':key} for key in ids)))
     write(path, state)
     if not draft and old != book['published']:
         try:

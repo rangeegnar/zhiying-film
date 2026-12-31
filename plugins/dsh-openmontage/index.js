@@ -40,7 +40,8 @@ const defs = [
     }}}
   }],
   ['openmontage_assemble','按块原样拼接自创 HyperFrames 源码，不套模板、不执行。首次按 blocks 顺序，后续传 revision 和变动块；draft=true 暂存，最后发布到 hyperframes/index.html。',{
-    project,fromRough:{type:'string',description:'首次精修传 rough-v1.mp4，自动继承分镜、运动、字幕和音频。只提交新增的 look、detail1…N 或 motion 块。'},
+    project,fromRough:{type:'string',description:'首次可传实际 rough-vN.mp4。第 N 镜默认复用，detailN 增强或 rebuildN 整镜重构（含背景的 SVG 内部片段），二选一；可全部重构。另可传 look(CSS)、motion(GSAP)。'},
+    figureIds:{type:'array',items:{type:'string'},description:'可选。将索引里的论文图按 ID 引入自由编排或精修，使用相对文件名 ID.png。自动复用的图无需重复传。'},
     revision:{type:'string'},draft:{type:'boolean'},order:{type:'array',items:{type:'string'},description:'仅改顺序时传全部块名'},
     blocks:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
       id:{type:'string',required:true},source:{type:'string',required:true,description:'原样拼接，自带分隔符。重复结构可用 {{0}}、{{1}} 等列占位配合 rows。'},
