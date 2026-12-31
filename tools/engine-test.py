@@ -14,7 +14,10 @@ export PYTHONDONTWRITEBYTECODE=1
 .local-setup/bin/ffprobe -version | head -1
 .local-setup/bin/ffmpeg -version | head -1
 .local-setup/bin/chrome --version
-hyperframes --version
+direct=$(hyperframes --version)
+resolved=$(npx --offline hyperframes --version)
+test -n "$direct" && test "$direct" = "$resolved" || { echo "Offline npx HyperFrames version mismatch"; exit 1; }
+echo "HyperFrames direct and offline npx: $resolved"
 ''']
 r=subprocess.run(cmd,capture_output=True,text=True,timeout=80)
 prepared=False

@@ -81,6 +81,9 @@ class Preflight(unittest.TestCase):
             with patch.object(stagekit, 'MENU_TTL', 0):
                 self.assertFalse(run()['cached'])
             self.assertEqual(len(counter), 4)
+            with patch.dict(os.environ, npm_config_prefix=str(root / 'tools')):
+                self.assertFalse(run()['cached'])
+                self.assertTrue(run()['cached'])
             self.assertIn('unavailable', stagekit.preflight(root, True, store=store, probe=lambda: 1/0))
             self.assertFalse(run()['cached'])
             (store/'menu.json').write_text('not json')

@@ -5,6 +5,8 @@ export PATH="$tools/bin:$VIRTUAL_ENV/bin:$HOME/.local/share/mon5-tools/unzip-6.0
 export LD_LIBRARY_PATH="$tools/lib/usr/lib/x86_64-linux-gnu"
 export FONTCONFIG_FILE="$tools/fonts.conf"
 export npm_config_cache="$tools/cache/npm"
+# OpenMontage uses npx, which checks prefix/bin before consulting registry metadata.
+export npm_config_prefix="$tools"
 export npm_config_offline=true
 export npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
 export HYPERFRAMES_BROWSER_PATH="$tools/bin/chrome"

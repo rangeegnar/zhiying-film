@@ -21,7 +21,7 @@ def fingerprint(root):
     paths.extend(root / '.local-setup/bin' / name for name in
                  ('ffmpeg', 'ffprobe', 'hyperframes', 'node', 'chrome'))
     paths.extend(sorted((root / 'tools').glob('*.py')))
-    values = [MENU_VERSION, str(root)]
+    values = [MENU_VERSION, str(root), os.environ.get('npm_config_prefix')]
     for p in paths:
         try:
             st = p.stat()
