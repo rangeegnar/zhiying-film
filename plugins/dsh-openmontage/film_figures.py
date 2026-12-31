@@ -147,20 +147,28 @@ def _publish(path, data):
         raise ValueError('已有同名不同内容的论文素材，不覆盖')
 
 
-def load(project, key):
-    """Resolve only generated IDs. File names in the metadata are not a capability."""
-    match = isinstance(key, str) and ID.fullmatch(key)
-    if not match:
-        raise ValueError('请使用本项目的论文图 ID')
-    raw = read(_index(project, match[1]))
-    if not raw:
-        raise ValueError('当前项目没有该论文图索引')
-    index = json.loads(raw)
-    if 'f1-'+index['source_sha256'][:16] != match[1]:
+def _entries(index, stem):
+    """A cached row must belong to this source, not just any PDF in the project."""
+    source = index.get('source_sha256') if isinstance(index, dict) else None
+    if not isinstance(source, str) or not re.fullmatch('[0-9a-f]{64}', source) or 'f1-'+source[:16] != stem:
         raise ValueError('论文图来源不匹配')
-    entry = next((i for i in index['items'] if i['id'] == key), None)
-    data = read(_file(project, key))
-    if not entry or not data or digest(data) != entry['sha256']:
+    items = index.get('items')
+    if not isinstance(items, list) or len(items) > MAX_IMAGES:
+        raise ValueError('论文图索引不匹配')
+    entries = {}
+    for item in items:
+        key = item.get('id') if isinstance(item, dict) else None
+        match = isinstance(key, str) and ID.fullmatch(key)
+        if not match or match[1] != stem or key in entries:
+            raise ValueError('论文图索引包含异源、无效或重复的 ID，请核对来源')
+        entries[key] = item
+    return entries
+
+
+def _image(project, entry):
+    # The caller has checked the ID; metadata file names are never paths.
+    data = read(_file(project, entry['id']))
+    if not data or digest(data) != entry.get('sha256'):
         raise ValueError('论文图缺失或摘要已变化，请重新核对')
     if len(data) < 33 or data[:16] != b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR':
         raise ValueError('论文图不是有效 PNG')
@@ -170,22 +178,39 @@ def load(project, key):
     return entry, data, (w, h)
 
 
-def selected(project, shots):
-    """Resolve each distinct reference once per draft or refinement."""
-    result = {}
+def _images(project, keys):
+    """Share an index only inside the current operation. Recheck on every edit."""
+    result, catalogs = {}, {}
     used = 0
-    for shot in shots:
-        if 'figure' not in shot:
+    for key in keys:
+        match = isinstance(key, str) and ID.fullmatch(key)
+        if not match:
+            raise ValueError('请使用本项目的论文图 ID')
+        if key in result:
             continue
-        key = shot['figure']
-        if not isinstance(key, str):
-            raise ValueError('论文图 ID 应为字符串')
-        if key not in result:
-            result[key] = load(project, key)
-            used += len(result[key][1])
-            if used > MAX_BYTES or len(result) > MAX_IMAGES:
-                raise ValueError('单片论文图超出候选预算')
+        if len(result) >= MAX_IMAGES:
+            raise ValueError('单片论文图超出候选预算')
+        stem = match[1]
+        if stem not in catalogs:
+            raw = read(_index(project, stem))
+            if not raw:
+                raise ValueError('当前项目没有该论文图索引')
+            catalogs[stem] = _entries(json.loads(raw), stem)
+        if key not in catalogs[stem]:
+            raise ValueError('论文图索引中没有该 ID')
+        result[key] = _image(project, catalogs[stem][key])
+        used += len(result[key][1])
+        if used > MAX_BYTES:
+            raise ValueError('单片论文图超出候选预算')
     return result
+
+
+def load(project, key):
+    return _images(project, [key])[key]
+
+
+def selected(project, shots):
+    return _images(project, (s['figure'] for s in shots if 'figure' in s))
 
 
 def bindings(project, content, prior, ids, inherited):
@@ -322,10 +347,10 @@ def prepare(doc, project, sha):
             _publish(path, encode(index))
         else:
             index = json.loads(raw)
-            if index['source_sha256'] != sha or len(index['items']) > MAX_IMAGES:
+            if index['source_sha256'] != sha:
                 raise ValueError('论文图索引不匹配')
-            for item in index['items']:
-                load(project, item['id'])
+            for entry in _entries(index, stem).values():
+                _image(project, entry)
         report = dict(count=len(index['items']), index=path.relative_to(project.parent.parent).as_posix(),
                       cached=raw is not None, pages_scanned=index['pages_scanned'],
                       skipped=index['skipped'], limit=index['limit'])
