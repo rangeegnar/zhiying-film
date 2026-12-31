@@ -1,5 +1,5 @@
 import {speak,voiceTool} from './cloud.js'
-import {modeRule,initialize,resolveGate,filmGuard} from './approval.js'
+import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard} from './approval.js'
 import {createHash} from 'node:crypto'
 import {writeFile,realpath} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -76,15 +76,7 @@ export function apply(ctx){
           throw Error('Film 已登记本次授权。请仅提交创作决策，不含 approval_policy。')
         if(final&&(!cfg.movie||!cfg.viewed))throw Error('请先通过精修成片技术检查，并用 read_image 审阅该片 review_sheet，再提交终审。')
       }
-      if(cfg.pipeline==='animated-explainer'){
-        // Only receipts from this Film run count, not bare files written in the project.
-        const name=op==='checkpoint'?args.stage:planning&&args.review?args.artifact:undefined
-        const upstream={proposal:'research',proposal_packet:'research',script:'proposal',scene_plan:'script',
-          assets:'scene_plan',asset_manifest:'scene_plan',edit:'assets',edit_decisions:'assets',compose:'edit',render_report:'edit'}
-        const required=(name&&Object.hasOwn(upstream,name)?upstream[name]:null)||
-          {voice:'script',draft:'scene_plan',assemble:'scene_plan',preview:'scene_plan',render:'edit'}[op]
-        if(required&&!cfg.done.has(required))throw Error('请先通过 Film 完成 '+required+' 及其前置阶段。')
-      }
+      const target=requireReceipts(cfg,op,args)
       if(op==='voice'){
         if(!cfg.voice)throw new Error('本次配音未启用。')
         const out=await speak(cfg,params,exec.signal)
@@ -117,7 +109,7 @@ export function apply(ctx){
             if(cp.revision)result.revision=cp.revision
           }
         }
-        if(cp?.status==='completed'&&cp.written)cfg.done.add(cp.stage)
+        recordReceipt(cfg,target,cp)
         if(op==='checkpoint')return cp
       }
       if(result?.scriptWindows){
@@ -134,8 +126,9 @@ export function apply(ctx){
           // Scope only the newly prepared project, never the whole engine or library.
           cfg.releaseProject=ctx.sandboxPolicy.registerWritableRoot(exec.agent.session,dir)
         }
-        if(!cfg.prepared)await initialize(cfg,exec)
+        if(cfg.pipeline&&cfg.pipeline!==result.pipeline)throw Error('本次项目流程不可更改')
         cfg.pipeline=result.pipeline
+        if(!cfg.prepared)await initialize(cfg,exec)
         result.approval=modeRule(cfg.mode)
         result.projectDir=dir
         result.voice=cfg.speech?cfg.speech.model+' / '+cfg.speech.id:'无配音'

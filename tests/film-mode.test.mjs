@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
-import {resolveGate,modeRule,filmGuard} from '../plugins/film/dsh-film-engine/approval.js'
+import {resolveGate,modeRule,filmGuard,requireReceipts,recordReceipt} from '../plugins/film/dsh-film-engine/approval.js'
 
 // Run the real sidebar components against a minimal session input rather than a second parser.
 function sidebar(initial){
@@ -81,4 +81,38 @@ test('manual confirmation stays on the same call and fails closed',async()=>{
     assert.equal(cp.status,ok?'completed':'awaiting_human')
     assert.equal(confirmed,Number(ok));assert.equal(ended,Number(!ok))
   }
+})
+
+test('native stage order and primary artifact route are run-scoped',()=>{
+  assert.doesNotThrow(()=>requireReceipts({pipeline:'animated-explainer'},'prepare',{}))
+  const stages={research:{primary:'research_brief'},extra:{primary:'new_brief'},script:{primary:'script'}}
+  const cfg={pipeline:'animated-explainer',stages,done:new Set(['research'])}
+  const call=()=>requireReceipts(cfg,'patch',{artifact:'script',review:'QA'})
+  assert.throws(call,/extra/)
+  assert.equal(requireReceipts(cfg,'save',{artifact:'script'}),undefined)
+  assert.equal(requireReceipts(cfg,'save',{artifact:'new_brief',review:'QA'}),'extra')
+  for(const [status,written] of [['awaiting_human',true],['completed',false],['revision_required',false]]){
+    recordReceipt(cfg,'extra',{stage:'extra',status,written})
+    assert.throws(call,/extra/)
+  }
+  const receipt={stage:'extra',status:'completed',written:true}
+  assert.throws(()=>recordReceipt(cfg,'script',receipt),/不匹配/)
+  recordReceipt(cfg,'extra',receipt)
+  assert.equal(call(),'script')
+  assert.throws(()=>requireReceipts({...cfg,done:new Set()},'checkpoint',{stage:'script'}),/research/)
+  assert.throws(()=>requireReceipts(cfg,'checkpoint',{stage:'publish'}))
+})
+
+test('Film operations require their own entry checkpoint and its full prefix',()=>{
+  const stages={script:{},scene_plan:{},assets:{},edit:{},compose:{}}
+  const cfg={pipeline:'animated-explainer',stages,done:new Set()}
+  for(const [stage,ops] of [['script',['voice']],['scene_plan',['draft','assemble','preview']],['edit',['render']]]){
+    if(stage==='edit')cfg.done.add('assets')
+    for(const op of ops)assert.throws(()=>requireReceipts(cfg,op,{}),new RegExp(stage))
+    cfg.done.add(stage)
+    for(const op of ops)assert.doesNotThrow(()=>requireReceipts(cfg,op,{}))
+  }
+  cfg.done.delete('assets')
+  assert.throws(()=>requireReceipts(cfg,'render',{}),/assets/)
+  assert.throws(()=>requireReceipts(cfg,'checkpoint',{stage:'compose'}),/assets/)
 })

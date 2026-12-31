@@ -40,14 +40,17 @@ class FilmApproval(unittest.TestCase):
 
     def call(self, mode, op, stage='proposal', **kw):
         kw.setdefault('review','QA')
-        return self.a.advance(self.p, dict(mode=mode, op=op, stage=stage, owner='qa', **kw))
+        return self.a.advance(self.p, dict(mode=mode, op=op, stage=stage, owner='qa', pipeline='animated-explainer', **kw))
 
     def save(self, name, data=None, review='QA'):
         return self.a.stagekit.persist(Path(ROOT), self.p,
             dict(artifact=name, data=data or self.sample(name), review=review), False)
 
     def prepare(self, mode):
-        self.call(mode, 'init')
+        init = self.call(mode, 'init')
+        self.assertEqual(init['stages']['proposal']['primary'], 'proposal_packet')
+        self.assertTrue(init['stages']['proposal']['gated'])
+        self.assertFalse(init['stages']['research']['gated'])
         self.assertEqual(self.save('research_brief')['checkpoint']['status'], 'completed')
         creative = dict(version='1.0', project_id=self.p.name, decisions=[])
         self.assertTrue(self.save('decision_log', creative, None)['saved'])
@@ -108,7 +111,25 @@ class FilmApproval(unittest.TestCase):
 
     def test_no_cross_mode_or_stale_approval(self):
         self.prepare('manual')
+        with self.assertRaisesRegex(ValueError, '会话'):
+            self.a.advance(self.p, dict(mode='manual', op='init', owner='wrong'))
+        with self.assertRaisesRegex(ValueError, '项目流程'):
+            self.a.advance(self.p, dict(mode='manual', op='init', owner='qa', pipeline='animation'))
+        from copy import deepcopy
+        changed = deepcopy(self.a.stagekit.manifest_for(self.p))
+        changed['stages'][0]['produces'].append('extra_input')
+        changed['stages'][1]['required_artifacts_in'].append('extra_input')
+        with self.assertRaisesRegex(ValueError, 'extra_input'):
+            self.a.stagekit.check_priors(self.p, 'animated-explainer', changed, 'proposal')
+        with self.assertRaisesRegex(ValueError, '上游'):
+            self.a.stagekit.checkpoint(self.p, dict(stage='script', review='QA'))
         pending = self.call('manual', 'inspect')
+        prior = self.p/'checkpoint_research.json'
+        prior.rename(self.p/'backup')
+        with self.assertRaisesRegex(ValueError, 'research'):
+            self.call('manual', 'confirm', stamp=pending['stamp'])
+        (self.p/'backup').rename(prior)
+        self.assertEqual(self.call('manual', 'inspect')['stamp'], pending['stamp'])
         with self.assertRaises(ValueError):
             self.call('auto', 'auto')
         with self.assertRaises(ValueError):
