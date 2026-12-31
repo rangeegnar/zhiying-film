@@ -48,10 +48,18 @@ text-align:center;font-size:{54 if w>1200 else 42}px;font-weight:600;z-index:20}
         if 'figure' in shot:
             key = shot['figure']
             need(figures and key in figures, '缺少已核验的论文图')
-            x,y,fw,fh,dy = figure_layout(shot, figures[key][2], w,h)
-            content.append(f'<g id="s{i}figure" data-move="{x} {y} {x} {y+dy}">'
-                           f'<image href="{key}.png" width="{fw}" height="{fh}" '
-                           f'preserveAspectRatio="xMidYMid meet"/></g>')
+            dims = figures[key][2]
+            x,y,fw,fh,dy = figure_layout(shot, dims, w,h)
+            if 'figureCrop' in shot:
+                # Same verified PNG; the viewport, not the asset, changes per shot.
+                view = ' '.join(map(str,shot['figureCrop']))
+                image = (f'<svg width="{fw}" height="{fh}" viewBox="{view}" '
+                         f'overflow="hidden" preserveAspectRatio="none">'
+                         f'<image href="{key}.png" width="{dims[0]}" height="{dims[1]}"/></svg>')
+            else:
+                image = (f'<image href="{key}.png" width="{fw}" height="{fh}" '
+                         f'preserveAspectRatio="xMidYMid meet"/>')
+            content.append(f'<g id="s{i}figure" data-move="{x} {y} {x} {y+dy}">{image}</g>')
         layers=frame_layers(shot.get('layers',[]),symbols,w,h,shot.get('exact',False),
                             on_figure='figure' in shot)
         for n,(layer,shape,pos) in enumerate(layers,1):

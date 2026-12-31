@@ -51,6 +51,34 @@ class Draft(unittest.TestCase):
         with self.assertRaises(ValueError):
             draft.instructions(sections,scenes,args)
 
+    def test_figure_crop_uses_source_pixels_not_destination_pixels(self):
+        from film_refine import build
+        sections,scenes,args=design()
+        shot=args['shots'][0]
+        key='f1-0123456789abcdef-01'
+        shot.update(figure=key,layers=[],figureCrop=[525,15,510,360])
+        dims=(1560,390)
+        for fmt,(w,h) in draft.SIZES.items():
+            args['format']=fmt
+            x,y,fw,fh,dy=draft.figure_layout(shot,dims,w,h)
+            self.assertAlmostEqual(fw/fh,510/360,delta=.01)
+            self.assertTrue(0<=x and x+fw<=w and y+dy+fh<=.85*h)
+            parts,_=build(sections,scenes,args,figures={key:({},None,dims)})
+            self.assertIn('viewBox="525 15 510 360"',parts['scene1'])
+            self.assertIn(key+'.png',parts['scene1'])
+            replaced,_=build(sections,scenes,args,rebuild={1})
+            self.assertNotIn(key+'.png',replaced['scene1'])
+        shot.update(figureBox=[200,100,300,300],layers=[dict(label='a',color='#ffaa00',move=[2]*4)])
+        self.assertEqual(draft.figure_layout(shot,dims,1080,1920),(200,145,300,210,0))
+        for bad in ([1,2],None,[True,0,40,40],[-1,0,80,80],[0,0,0,80],[0,0,80.5,80],
+                    [1051,15,510,360],[525,31,510,360],['filter',0,80,80]):
+            with self.subTest(crop=bad), self.assertRaisesRegex(ValueError,'figureCrop'):
+                draft.figure_layout(dict(shot,figureCrop=bad),dims,1920,1080)
+        _,_,other=design()
+        other['shots'][0]['figureCrop']=[0,0,50,50]
+        with self.assertRaisesRegex(ValueError,'figureCrop'):
+            draft.instructions(sections,scenes,other)
+
     def test_fit_preserves_relative_motion(self):
         sections,scenes,a=design()
         a['shots'][0].pop('exact')

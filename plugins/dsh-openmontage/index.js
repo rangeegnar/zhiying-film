@@ -59,7 +59,8 @@ const defs = [
       background:{type:'string',required:true,description:'#RRGGBB 背景色'},
       exact:{type:'boolean',description:'默认小图形整组自适应安全区；保持绝对构图或特写时指定 true'},
       figure:{type:'string',description:'可选，paper.figures 索引中的本项目图片 ID；不能传路径。无图时照常自由绘制。'},
-      figureBox:{type:'array',items:{type:'integer'},description:'可选 [左,上,宽,高]，单位像素。默认等比居中，底部留 15% 字幕区。'},
+      figureBox:{type:'array',items:{type:'integer'},description:'可选，目标画幅中的 [左,上,宽,高] 像素。默认等比居中，底部留 15% 字幕区。'},
+      figureCrop:{type:'array',items:{type:'integer'},description:'可选，局部放大时填索引中原图 PNG 的 [左,上,宽,高] 整数像素，不是拼图或 PDF 坐标。先核对原图，保留必要图例、单位和上下文；默认展示全图。'},
       layers:{type:'array',description:'原创图层。引用 figure 时可省略，叠加标注使用绝对坐标。无图时必填。',items:{type:'object',additionalProperties:false,properties:{
         color:{type:'string',required:true,description:'#RRGGBB'},
         move:{type:'array',required:true,items:{type:'integer'},description:'[起点x,起点y,终点x,终点y] 左上角像素，无论文图时每镜至少一个不同于背景的图形有运动'},

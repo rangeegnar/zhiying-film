@@ -134,6 +134,41 @@ class Paper(unittest.TestCase):
         with self.assertRaises(ValueError):
             film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
 
+    def test_two_views_of_one_figure_crop_only_the_second_shot(self):
+        import film_draft, film_refine
+        with pdf.open() as doc:
+            page=doc.new_page(width=600,height=400)
+            for n,color in enumerate(((1,0,0),(0,1,0),(0,0,1))):
+                page.draw_rect((50+n*170,40,220+n*170,160),color=None,fill=color)
+            page.insert_text((50,186),'Figure 1. Three panels')
+            doc.save(self.source)
+        report=self.extract()['figures']
+        item, = json.loads((self.root/report['index']).read_bytes())['items']
+        key=item['id']
+        sections=[dict(id='a',text='Fixture',start_seconds=0,end_seconds=5)]
+        scenes=[dict(id='s1',start_seconds=0,end_seconds=2),dict(id='s2',start_seconds=2,end_seconds=5)]
+        args=dict(format='1080×1920',duration=5,needsAudio=False,shots=[
+            dict(id='s1',background='#202020',figure=key),
+            dict(id='s2',background='#202020',figure=key,figureCrop=[525,15,510,360])])
+        def run(cmd,timeout,cwd):
+            subprocess.run(cmd,cwd=cwd,timeout=timeout,check=True)
+        target=self.root/'panels.mp4'
+        hashes=film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
+        self.assertEqual(hashes,{key:item['sha256']})
+        def green_width(t):
+            row=subprocess.check_output(['ffmpeg','-loglevel','error','-ss',str(t),'-i',target,
+                '-frames:v','1','-vf','crop=1080:2:0:820','-pix_fmt','rgb24','-f','rawvideo','-'])
+            return sum(row[i+1]>210 and max(row[i],row[i+2])<50 for i in range(0,3240,3))
+        self.assertTrue(300 < green_width(1) < 330)
+        self.assertGreater(green_width(3),950)
+        rough=film_refine.save_motion(self.p,'rough-v1.mp4',sections,scenes,args,hashes)
+        saved=json.loads(rough.read_bytes())
+        self.assertEqual(saved['shots'],args['shots'])
+        parts,_=film_refine.build(sections,scenes,saved,figures=film_figures.selected(self.p,saved['shots']))
+        self.assertNotIn('525 15 510 360',parts['scene1'])
+        self.assertIn('525 15 510 360',parts['scene2'])
+        self.assertEqual(digest((self.p/item['file']).read_bytes()),item['sha256'])
+
     def test_editable_seed_reuses_enhances_and_rebuilds(self):
         import film_refine
         import film_figures
