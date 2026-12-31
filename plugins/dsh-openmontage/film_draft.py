@@ -89,6 +89,11 @@ def path_data(value):
         op = tokens.pop(0)
         need(op in ('M','L','C','Z'), '图形命令应为 M/L/C/Z')
         if op == 'Z':
+            # Both ASS and the editable seed fill open contours implicitly.
+            # SVG resumes drawing after Z at the last moveto, not the last
+            # vertex. Keep that boundary without appending a trailing move.
+            if tokens and tokens[0] in ('L','C'):
+                out.extend(origin)
             continue
         coords = []
         while tokens and tokens[0] not in ('M','L','C','Z'):
@@ -97,7 +102,8 @@ def path_data(value):
             coords.append(str(round(n)))
         need(coords and len(coords) % (6 if op=='C' else 2)==0, '图形坐标须成对')
         if op=='M':
-            out.extend(['m',*coords[:2]])
+            origin = ['m',*coords[:2]]
+            out.extend(origin)
             if len(coords)>2:
                 out.extend(['l', *coords[2:]])
         else:

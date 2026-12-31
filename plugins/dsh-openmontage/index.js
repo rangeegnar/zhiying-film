@@ -2,6 +2,7 @@ import { defineTool } from "/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/ind
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join, isAbsolute } from 'node:path'
+import { draftPaths } from './draft-paths.js'
 
 export const name = 'openmontage-local'
 export const inject = ['tools']
@@ -53,7 +54,7 @@ const defs = [
     cost_snapshot:{type:'object',properties:{},additionalProperties:true,description:'只用真实 CostTracker.cost_snapshot()，未知则不传'}
   }],
   ['openmontage_draft','分镜审批通过后立即一次提交全片镜头，原创图层与已核对的论文图可混用，先做完整 V1 动态预演，保留配音与字幕。读取获批脚本、分镜和已合成的音轨，不重写正文。本工具不是最终合成或终审。',{
-    project,symbols:{type:'object',properties:{},additionalProperties:true,description:'共享图形字典，例如 {"a":"M0 0 L180 80 0 160 Z"}。重复图形仅写一次。'},
+    project,symbols:{type:'object',properties:{},additionalProperties:true,description:'共享图形字典，例如 {"a":"M0 0 L180 80 0 160 Z"}。与 path 同规则，重复图形仅写一次。'},
     shots:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
       id:{type:'string',required:true,description:'对应 scene_plan 的镜头 id，每镜一项'},
       background:{type:'string',required:true,description:'#RRGGBB 背景色'},
@@ -65,7 +66,7 @@ const defs = [
         color:{type:'string',required:true,description:'#RRGGBB'},
         move:{type:'array',required:true,items:{type:'integer'},description:'[起点x,起点y,终点x,终点y] 左上角像素，无论文图时每镜至少一个不同于背景的图形有运动'},
         use:{type:'string',description:'引用 symbols 的图形名，与 path、label 三选一'},
-        path:{type:'string',description:'填充图形，局部坐标 SVG 绝对命令 M L C Z'},
+        path:{type:'string',description:'填充图形，局部 SVG 路径。移笔须用大写 M，绘制支持 L C Z H V Q A 及其小写形式。原路径与转换后各限 4096 字符。'},
         label:{type:'string',description:'画面短标注，不重复字幕'},size:{type:'integer',description:'标注字号 18–220'}
       }}}
     }}}
@@ -78,6 +79,7 @@ const defs = [
 ]
 function run(op,args,signal) {
   signal?.throwIfAborted()
+  if(op==='draft')args=draftPaths(args)
   return new Promise((resolve,reject)=>{
     let out='',err='',cancelled=false,timeout=false,forced
     const windows=process.platform==='win32'
