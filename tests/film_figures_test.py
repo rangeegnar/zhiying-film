@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/dsh-openmontage'))
 import film_figures as figures
@@ -44,6 +45,37 @@ class Candidates(unittest.TestCase):
 
 
 class AssetIsolation(unittest.TestCase):
+    def test_explicit_references_from_rows_are_pinned_once_across_draft_and_publish(self):
+        from film_assemble import assemble
+        from film_artifacts import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve()
+            key = 'f1-'+'a'*16+'-01'
+            data = b'verified image bytes'
+            asset = (dict(sha256=digest(data)), data, (10,10))
+            block = dict(id='art',source='<img src="{{0}}.png">',rows=[[key],[key]])
+            with patch.object(figures,'load',return_value=asset) as load:
+                draft = assemble(project,dict(blocks=[block],figureIds=[key,key],draft=True))
+                load.assert_called_once_with(project,key)
+            png = project/'hyperframes'/(key+'.png')
+            state = project/'.film-drafts/assembly.json'
+            self.assertEqual(json.loads(state.read_bytes())['figureHashes'], {key:digest(data)})
+            png.write_bytes(b'changed')
+            publish = dict(blocks=[], revision=draft['revision'])
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(project,publish)
+            self.assertFalse((project/'hyperframes/index.html').exists())
+            self.assertEqual(digest(state.read_bytes()), draft['revision'])
+            png.write_bytes(data)
+            with patch.object(figures,'read',wraps=figures.read) as reads:
+                published = assemble(project,publish)
+                self.assertEqual(sum(call.args[0]==png for call in reads.call_args_list),1)
+            png.unlink()
+            replaced = dict(id='art', source='<svg/>')
+            updated = assemble(project,dict(blocks=[replaced],revision=published['revision']))
+            self.assertTrue(updated['published'])
+            self.assertFalse(json.loads(state.read_bytes()).get('figureHashes'))
+
     def test_id_never_selects_a_path_or_a_corrupted_asset(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp).resolve()

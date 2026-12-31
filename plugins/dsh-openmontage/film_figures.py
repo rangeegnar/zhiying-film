@@ -9,6 +9,7 @@ from film_artifacts import LIMIT, digest, encode, read, write
 
 MAX_PAGES, MAX_IMAGES, MAX_BYTES = 48, 18, 16 * 1024 * 1024
 ID = re.compile(r'(f1-[0-9a-f]{16})-[0-9]{2}')
+FILENAME = re.compile(rb'(?<![\w.-])(' + ID.pattern.encode() + rb')\.png(?![\w.-])')
 CAPTION = re.compile(r'^(?:fig(?:ure)?\.?|图)\s*(?:[A-Z][.-]?)?[0-9一二三四五六七八九十]+', re.I)
 
 
@@ -148,10 +149,53 @@ def selected(project, shots):
     return result
 
 
-def stage(project, figures):
-    """Only verified bytes cross into the composition. Never clobber hand-edited assets."""
-    for key, (_,data,_) in figures.items():
-        _publish(project/'hyperframes'/(key+'.png'), data)
+def bindings(project, content, prior, ids, inherited):
+    """Track literal ID.png references in the final expanded blocks, not arbitrary HTML."""
+    if not isinstance(ids, list) or len(ids) > MAX_IMAGES or not all(isinstance(k,str) for k in ids):
+        raise ValueError('请传本项目论文图 ID 列表')
+    if not inherited and not ids and not prior and b'f1-' not in content:
+        return {}, {}
+    incoming = dict(inherited)
+    incoming.update(selected(project, ({'figure': k} for k in ids if k not in inherited)))
+    active = set(incoming)
+    for match in FILENAME.finditer(content):
+        active.add(match[1].decode())
+        if len(active) > MAX_IMAGES:
+            raise ValueError('单片论文图超出候选预算')
+    pins = {key: sha for key,sha in prior.items() if key in active}
+    # Older compositions had no pins. Only adopt a literal name with a project index;
+    # never trust the staged copy as the source of its own expected hash.
+    for key in sorted(active - pins.keys() - incoming.keys()):
+        if _index(project, ID.fullmatch(key)[1]).is_file():
+            pins[key] = load(project,key)[0]['sha256']
+    for key,(entry,_,_) in incoming.items():
+        if key in prior and prior[key] != entry['sha256']:
+            raise ValueError('论文图来源已变化，请重新选择')
+        pins[key] = entry['sha256']
+    fresh = {key: data for key,(_,data,_) in incoming.items() if key not in prior}
+    return pins, fresh
+
+
+def verify_staged(project, pins, fresh=None):
+    """Only new bindings may create a file. A missing pinned copy is not auto-repaired."""
+    if len(pins) > MAX_IMAGES:
+        raise ValueError('单片论文图超出候选预算')
+    total = 0
+    missing = {}
+    for key,sha in pins.items():
+        if not ID.fullmatch(key):
+            raise ValueError('非法论文图 ID')
+        path = project/'hyperframes'/(key+'.png')
+        data = read(path)
+        if data is None and fresh and key in fresh:
+            missing[path] = data = fresh[key]
+        if not data or digest(data) != sha:
+            raise ValueError(f'精修论文图 {key} 缺失或已变化，请核对原件或重新选择')
+        total += len(data)
+        if total > MAX_BYTES:
+            raise ValueError('单片论文图超出候选预算')
+    for path,data in missing.items():
+        _publish(path, data)
 
 
 def _sheet(project, items):

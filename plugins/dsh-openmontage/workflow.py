@@ -328,7 +328,7 @@ def preview(args,p):
 
 def composition(p):
     from film_assemble import pending
-    require(not pending(p),'还有编排草稿，请先确认生成完整编排')
+    require(not pending(p,verify=True),'还有编排草稿，请先确认生成完整编排')
     src=local(p/'hyperframes',BASE)
     index=local(src/'index.html',BASE)
     require(index.is_file(),'缺少 hyperframes/index.html')

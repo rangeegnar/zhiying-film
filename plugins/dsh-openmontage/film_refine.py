@@ -136,7 +136,7 @@ def seed(project, request):
 
 def install(project,request,args,sections,scenes,bin_dir):
     from film_assemble import assemble
-    from film_figures import selected, stage
+    from film_figures import selected
     name=request['fromRough']
     dest=checked(project/'hyperframes')
     need(args['approvalKey']==fingerprint(sections,scenes),'分镜或脚本已变化，须重新核对初稿')
@@ -147,14 +147,14 @@ def install(project,request,args,sections,scenes,bin_dir):
     for key,(entry,_,_) in figures.items():
         need(args.get('figureHashes',{}).get(key)==entry['sha256'], '初稿引用的论文图已变化')
     parts,clips=build(sections,scenes,args,figures=figures,rebuild=rebuild)
-    changed=set()
+    changed={}
     for block in request['blocks']:
         key=block['id']
         need(key in parts and re.fullmatch(r'look|motion|(?:detail|rebuild)[1-9][0-9]*',key)
-             and key not in changed and block.get('source','').strip(),
+             and key not in changed and isinstance(block.get('source'),str) and block['source'].strip(),
              '初次用 look、motion、detailN 或 rebuildN。同一镜不能既增强又重构')
-        changed.add(key)
-        parts[key]=block['source']
+        # Preserve rows and slots. Initial and revised blocks share the same expander.
+        changed[key]=block
     need(changed,'请补充本片独有的精修内容')
     # Use the exact GSAP runtime shipped with the installed HyperFrames CLI.
     cli=(bin_dir/'hyperframes').resolve()
@@ -170,13 +170,13 @@ def install(project,request,args,sections,scenes,bin_dir):
             from workflow import output
             output(target,data)
     copy_once(vendors[-1],dest/'gsap.min.js')
-    stage(project, figures)
     for _,filename in clips:
         source=checked(project/'assets/audio'/Path(filename).name)
         need(re.fullmatch(r'cloud-[a-f0-9]{28}\.mp3',source.name),'非法配音素材')
         need(hashlib.sha256(source.read_bytes()).hexdigest()==args['audioHashes'][source.name],
              '已确认的音频发生变化')
         copy_once(source,dest/source.name)
-    result=assemble(project,dict(blocks=[dict(id=k,source=v) for k,v in parts.items()],
-                                 figureIds=request.get('figureIds',[]),draft=request.get('draft') is True))
+    result=assemble(project,dict(blocks=[changed.get(k,dict(id=k,source=v)) for k,v in parts.items()],
+                                 figureIds=request.get('figureIds',[]),draft=request.get('draft') is True),
+                    inherited=figures)
     return dict(result,base=name,editable=list(parts),changed=sorted(changed),rebuilt=sorted(rebuild))

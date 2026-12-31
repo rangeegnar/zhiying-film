@@ -4,6 +4,7 @@ import json
 import re
 
 from film_artifacts import LIMIT, digest, encode, read, write
+from film_figures import bindings, verify_staged
 
 ID = re.compile(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}')
 SLOT = re.compile(r'\{\{([0-9]{1,3})\}\}')
@@ -33,10 +34,13 @@ def expand(block, budget):
             raise ValueError('展开过大')
         # A value is inserted literally and never interpreted as another slot.
         out.append(SLOT.sub(lambda m: row[int(m[1])], source))
-    return ''.join(out)
+    rendered = ''.join(out)
+    if not rendered.strip():
+        raise ValueError('表格展开结果为空；停用可选块请清空 source 并省略 rows')
+    return rendered
 
 
-def assemble(project, args):
+def assemble(project, args, *, inherited=None):
     path = project / '.film-drafts/assembly.json'
     index = project / 'hyperframes/index.html'
     previous = read(path)
@@ -71,17 +75,16 @@ def assemble(project, args):
             raise ValueError('编排为空')
         book['published'] = digest(content)
     book['draft'] = draft
+    pins, fresh = bindings(project, content, book.get('figureHashes', {}),
+                           args.get('figureIds', []), inherited or {})
+    if pins or 'figureHashes' in book:
+        book['figureHashes'] = pins
     state = encode(book)
     if len(state) > LIMIT:
         raise ValueError('块数据过大')
     if digest(read(index)) != old:
         raise ValueError('编排已被外部修改')
-    if 'figureIds' in args:
-        from film_figures import MAX_IMAGES, selected, stage
-        ids = args['figureIds']
-        if not isinstance(ids,list) or len(ids)>MAX_IMAGES:
-            raise ValueError('请传本项目论文图 ID 列表')
-        stage(project, selected(project, ({'figure':key} for key in ids)))
+    verify_staged(project, pins, fresh)
     write(path, state)
     if not draft and old != book['published']:
         try:
@@ -97,6 +100,24 @@ def assemble(project, args):
                 blocks=len(order), bytes=len(content), published=book['published'])
 
 
-def pending(project):
+def pending(project, *, verify=False):
     state = read(project / '.film-drafts/assembly.json')
-    return bool(state and json.loads(state).get('draft'))
+    if not state:
+        return False  # standalone, hand-authored composition
+    book = json.loads(state)
+    if book.get('draft'):
+        return True
+    if not verify:
+        return False
+    pins = book.get('figureHashes')
+    if not pins and not (pins is None and (project/'assets/figures').is_dir()):
+        return False
+    content = read(project/'hyperframes/index.html')
+    if pins is None:
+        # A pre-pin project must derive its dependencies from its published document.
+        pins, _ = bindings(project, content or b'', {}, [], {})
+    if pins:
+        if digest(content) != book['published']:
+            raise ValueError('含论文图的已发布编排已被外部修改，请核对版本')
+        verify_staged(project, pins)
+    return False

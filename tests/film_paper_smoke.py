@@ -160,6 +160,80 @@ class Paper(unittest.TestCase):
         self.assertTrue(assemble(self.p,update)['published'])
         self.assertEqual((dest/'index.html').read_text(),html.replace('green','olive'))
 
+    def test_inherited_figure_survives_edits_until_last_reference_is_removed(self):
+        import film_refine
+        from film_assemble import assemble
+        sections, scenes, args = self.mixed()
+        import workflow
+        images = film_figures.selected(self.p, args['shots'])
+        a, b = images
+        hashes = {k:v[0]['sha256'] for k,v in images.items()}
+        data = film_refine.save_motion(self.p,'rough-v1.mp4',sections,scenes,args,hashes)
+        req = dict(fromRough='rough-v1.mp4', blocks=[
+            dict(id='rebuild2', source='<rect/>'), dict(id='rebuild5', source='<circle/>')])
+        dest = self.p/'hyperframes'
+        png = dest/(a+'.png')
+        state = self.p/'.film-drafts/assembly.json'
+        cli = Path(shutil.which('hyperframes')).parent
+        with patch.object(workflow, 'BASE', self.p.parent):
+            first = film_refine.install(self.p,req,json.loads(data.read_bytes()),sections,scenes,cli)
+            self.assertEqual(workflow.composition(self.p), dest)
+            original = (dest/'index.html').read_bytes()
+            self.assertEqual(original.count((a+'.png').encode()), 2)
+            previous = state.read_bytes()
+            png.write_bytes(images[b][1])  # a different, valid PNG at the same path
+            look = dict(revision=first['revision'], blocks=[dict(id='look',source='.sub{color:white}')])
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(self.p, look)
+            with patch.object(workflow,'run',side_effect=AssertionError('started external tool')):
+                with self.assertRaisesRegex(ValueError, '论文图'):
+                    workflow.preview(dict(times=[1]), self.p)
+                with self.assertRaisesRegex(ValueError, '论文图'):
+                    workflow.render(dict(needsAudio=False), self.p, self.p/'renders/test.mp4')
+            self.assertEqual(state.read_bytes(), previous)
+            self.assertEqual((dest/'index.html').read_bytes(), original)
+            self.assertEqual(png.read_bytes(), images[b][1])
+            self.assertEqual(film_figures.load(self.p,a)[1], images[a][1])
+            png.write_bytes(images[a][1])
+            changed = assemble(self.p, look)
+            one = assemble(self.p, dict(revision=changed['revision'],
+                           blocks=[dict(id='scene1',source='<svg>')]))
+            self.assertEqual(json.loads(state.read_bytes())['figureHashes'], {a:hashes[a]})
+            png.unlink()
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                workflow.composition(self.p)
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(self.p, dict(revision=one['revision'],blocks=[],figureIds=[a]))
+            self.assertFalse(png.exists())
+            assemble(self.p, dict(revision=one['revision'],blocks=[dict(id='scene3',source='<svg>')]))
+            self.assertFalse(json.loads(state.read_bytes()).get('figureHashes'))
+            self.assertEqual(workflow.composition(self.p),dest)
+
+    def test_old_assembly_uses_the_index_not_the_current_copy_as_its_baseline(self):
+        from film_assemble import assemble
+        _,_,args = self.mixed()
+        import workflow
+        key = args['shots'][0]['figure']
+        other = args['shots'][1]['figure']
+        dest = self.p/'hyperframes'
+        state = self.p/'.film-drafts/assembly.json'
+        block = dict(id='custom', source=f'<img src="{key}.png">')
+        assemble(self.p,dict(blocks=[block],figureIds=[key]))
+        legacy = json.loads(state.read_bytes())
+        del legacy['figureHashes']
+        state.write_text(json.dumps(legacy))
+        with patch.object(workflow,'BASE',self.p.parent):
+            self.assertEqual(workflow.composition(self.p),dest)
+            (dest/(key+'.png')).write_bytes(film_figures.load(self.p,other)[1])
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                workflow.composition(self.p)
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(self.p,dict(blocks=[],revision=digest(state.read_bytes())))
+            # A legacy project with no surviving reference is still editable.
+            changed = dict(id='custom',source='<div>original artwork</div>')
+            assemble(self.p,dict(blocks=[changed],revision=digest(state.read_bytes())))
+            self.assertEqual(workflow.composition(self.p),dest)
+
     def test_candidate_budget(self):
         self.paper()
         with patch.object(film_figures, 'MAX_IMAGES', 1):
@@ -180,6 +254,8 @@ class Paper(unittest.TestCase):
         self.assertTrue(result['published'])
         self.assertEqual(target.read_bytes(),data)
         target.write_bytes(b'hand-edited')
+        with self.assertRaisesRegex(ValueError, '论文图'):
+            assemble(self.p,dict(revision=result['revision'],blocks=[]))
         with self.assertRaises(ValueError):
             assemble(self.p,dict(revision=result['revision'],figureIds=[key],blocks=blocks))
         self.assertEqual(target.read_bytes(),b'hand-edited')
