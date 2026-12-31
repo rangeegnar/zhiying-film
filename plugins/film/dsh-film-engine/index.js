@@ -203,5 +203,5 @@ export function apply(ctx){
   })
   ctx.effect(()=>()=>{for(const a of live.keys())finish(a)},'film-engine: revoke access')
   ctx.reflect.provide('filmEngine',{start,finish})
-  console.info('[film-engine] cloud voice v1.2 ready · /film only')
+  console.info('[film-engine] cloud voice v1.3 ready · /film only')
 }

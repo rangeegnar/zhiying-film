@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import * as api from '../plugins/film-v1.3/dsh-film-command/saved.js'
+import * as api from '../plugins/film/dsh-film-command/saved.js'
 const {joinModels, resolveSpeech}=api
 const audio={id:'studio-tts-v1',name:'Narration'}
 const text={id:'atlas',name:'Atlas'}
@@ -35,6 +35,6 @@ test('provider identity, manual voice overrides and nonstandard speech names',()
   assert.equal(resolveSpeech(speech,'studio-tts-v1/abc').valid,false)
 })
 test('inline browser helpers always match the host helpers',()=>{
-  const source = sub=>readFileSync(new URL('../plugins/film-v1.3/'+sub,import.meta.url),'utf8')
+  const source = sub=>readFileSync(new URL('../plugins/film/'+sub,import.meta.url),'utf8')
   assert.ok(source('dsh-film-studio/client.js').includes(source('dsh-film-command/saved.js').replace(/^export /gm,'').trim()))
 })

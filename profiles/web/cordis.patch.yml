@@ -3,12 +3,12 @@
   config:
     welcomeNoticeVersion: 2026-09-28.1
 - insert:
-    - id: film-engine-v12
-      name: /home/film/.dsh/local-plugins/film-v1.2/dsh-film-engine/index.js
+    - id: film-engine-v13
+      name: /home/film/.dsh/local-plugins/film/dsh-film-engine/index.js
     - id: film-command-v13
-      name: /home/film/.dsh/local-plugins/film-v1.3/dsh-film-command/index.js
+      name: /home/film/.dsh/local-plugins/film/dsh-film-command/index.js
     - id: film-studio-v13
-      name: /home/film/.dsh/local-plugins/film-v1.3/dsh-film-studio/index.js
+      name: /home/film/.dsh/local-plugins/film/dsh-film-studio/index.js
     - id: film-guard
       name: /home/film/.dsh/local-plugins/dsh-film-guard/index.js
 - id: agent-default-model

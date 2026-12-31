@@ -66,11 +66,24 @@ Windows / Linux 同一安装配置首次切换资料库时，复制旧库中缺�
 | --- | --- |
 | [app](app) | Electron 主进程、桌面菜单、协议与预加载 |
 | [host](host) | 启动隔离运行环境、挂载项目库、DesktopBoot 握手、模型网关 |
-| [plugins/film-v1.3](plugins/film-v1.3) | 命令、参数面板、进度与预览、模型配置 |
-| [plugins/film-v1.2](plugins/film-v1.2) | Film 1.3 沿用的 1.2 执行插件 |
+| [plugins/film](plugins/film) | Film 1.3.0：统一的 `/film` 入口、制作面板和执行引擎 |
 | [plugins/dsh-openmontage](plugins/dsh-openmontage) | 调用外部 OpenMontage 工具的适配层 |
 | [plugins/dsh-film-guard](plugins/dsh-film-guard) | 仅在制作模式接管发送和模型控件 |
 | [profiles/web](profiles/web) | 首次启动使用的配置示例，不是用户配置的备份 |
+
+### Film 插件
+
+只需在对话框输入 `/film`。下列三个模块随客户端一起安装和更新，不需要分别安装或选择版本。
+
+| 模块 | 职责 |
+| --- | --- |
+| [dsh-film-command](plugins/film/dsh-film-command) | 注册命令，读取模型和音色设置，校验并提交参数 |
+| [dsh-film-studio](plugins/film/dsh-film-studio) | 显示制作面板、进度和成片预览，提供模型设置入口 |
+| [dsh-film-engine](plugins/film/dsh-film-engine) | 调用 OpenMontage 工具，处理阶段确认、配音与时长校验 |
+
+**已有安装**：首次启动新版前，按[默认配置](profiles/web/cordis.patch.yml)核对个人 `profiles/web/cordis.patch.yml` 中三个 Film 模块的 `name`，把带版本号的目录统一改为 `local-plugins/film/`。保留原有模型设置，不要用示例覆盖整个文件。全新安装无需操作。
+
+后续将三个模块一起更新，目录名不再带版本号。历史版本见 [Git 标签](https://github.com/rangeegnar/zhiying-film/tags)。
 
 ## 模型与数据
 

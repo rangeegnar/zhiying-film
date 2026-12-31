@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {voiceTiming,slotReport,draftTracks} from '../plugins/film-v1.2/dsh-film-engine/timing.js'
+import {voiceTiming,slotReport,draftTracks} from '../plugins/film/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
-import {filmTextChoice} from '../plugins/film-v1.3/dsh-film-command/saved.js'
+import {filmTextChoice} from '../plugins/film/dsh-film-command/saved.js'
 
 test('Film preference, explicit choice and native session stay independent',()=>{
   assert.deepEqual(filmTextChoice(null,'demo/my%2Fplus'),{provider:'demo',model:'my/plus'})

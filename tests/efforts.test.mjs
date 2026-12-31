@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import * as api from '../plugins/film-v1.3/dsh-film-command/saved.js'
+import * as api from '../plugins/film/dsh-film-command/saved.js'
 const profile=(ids,defaultEffort)=>({efforts:ids.map(id=>({id,name:'Label '+id})),defaultEffort})
 
 test('auto ignores disabled defaults and uses the catalog, not a list of known levels',()=>{

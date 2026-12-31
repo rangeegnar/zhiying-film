@@ -2,11 +2,11 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
-import {resolveGate,modeRule,filmGuard} from '../plugins/film-v1.2/dsh-film-engine/approval.js'
+import {resolveGate,modeRule,filmGuard} from '../plugins/film/dsh-film-engine/approval.js'
 
 // Run the real sidebar components against a minimal session input rather than a second parser.
 function sidebar(initial){
-  const code=readFileSync(new URL('../plugins/film-v1.3/dsh-film-studio/client.js',import.meta.url),'utf8')
+  const code=readFileSync(new URL('../plugins/film/dsh-film-studio/client.js',import.meta.url),'utf8')
   let surface
   const R={createElement:(type,props,...children)=>({type,props,children}),useState:x=>[x,()=>{}],
     useEffect:()=>{},useCallback:f=>f,useSyncExternalStore:(_,get)=>get()}

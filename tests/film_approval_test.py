@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = os.environ.get('FILM_TEST_ROOT')
-ENGINE = Path(__file__).resolve().parents[1] / 'plugins/film-v1.2/dsh-film-engine'
+ENGINE = Path(__file__).resolve().parents[1] / 'plugins/film/dsh-film-engine'
 
 
 @unittest.skipUnless(ROOT, 'requires installed OpenMontage')

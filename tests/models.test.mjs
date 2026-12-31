@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { validSpeech, forText, routeKey } from '../plugins/film-v1.3/dsh-film-command/saved.js'
+import { validSpeech, forText, routeKey } from '../plugins/film/dsh-film-command/saved.js'
 
 const voice = { id: 'news', name: '新闻' }
 const source = { provider: 'provider-a', model: 'narrator', voices: [voice] }
