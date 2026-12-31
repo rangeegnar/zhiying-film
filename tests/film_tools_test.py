@@ -126,6 +126,39 @@ class Stage(unittest.TestCase):
 
 
 class JsonPatch(unittest.TestCase):
+    def test_only_named_extra_draft_keys_can_be_removed(self):
+        from film_artifacts import problems, edit
+        item = dict(type='object', properties={'keep':{}, 'note':{}}, additionalProperties=False)
+        schema = dict(type='object', properties={'rows':dict(type='array', items=item)})
+        doc = {'rows':[{'keep':1, 'a/b~':2, 'extra':3}, {'keep':4, 'a/b~':5}]}
+        issues,_ = problems(schema, doc)
+        paths = [i['path'] for i in issues if i.get('removable')]
+        self.assertEqual(paths, ['/rows/0/a~1b~0','/rows/0/extra','/rows/1/a~1b~0'])
+        drop = dict(path=paths[0], remove=True)
+        with self.assertRaises(ValueError):
+            edit(doc, schema, [drop])
+        for bad in (dict(drop, remove=1), dict(drop, remove=False), dict(drop, value=None),
+                    dict(issue=1, remove=True), dict(path='/rows/0/keep', remove=True),
+                    dict(path='/rows/0', remove=True), dict(path='/rows/2/extra', remove=True)):
+            with self.assertRaises(ValueError):
+                edit(doc, schema, [bad], draft=True)
+        for conflict in (drop, dict(path='/rows/0', value={})):
+            with self.assertRaises(ValueError):
+                edit(doc, schema, [drop,conflict], draft=True)
+        self.assertEqual(doc['rows'][0], {'keep':1, 'a/b~':2, 'extra':3})
+        edit(doc, schema, [dict(path=p, remove=True) for p in paths]+
+             [dict(path='/rows/0/note', value=None)], draft=True)
+        self.assertEqual(doc, {'rows':[{'keep':1,'note':None},{'keep':4}]})
+        self.assertFalse(problems(schema,doc)[0])
+
+    def test_never_guess_removals_for_pattern_keys_or_typed_additions(self):
+        from film_artifacts import problems
+        for schema in (dict(patternProperties={'^ok':{}}, additionalProperties=False),
+                       dict(additionalProperties={'type':'string'})):
+            issues,_ = problems(schema, {'ok1':0,'bad':1})
+            self.assertTrue(issues)
+            self.assertFalse(any(i.get('removable') for i in issues))
+
     def test_required_item_keys_are_explicit_and_patchable(self):
         from film_artifacts import problems, edit
         schema = {'type':'object','required':['rows'],
@@ -173,6 +206,18 @@ class JsonPatch(unittest.TestCase):
                              ['slow', 'fast', 'slow'])
             self.assertTrue(submit(revision=result['revision'], changes=fix)['conflict'])
             old = dest.read_bytes()
+            extra = submit(revision=ok['revision'], changes=[dict(path='/sections/0/typo', value=5)])
+            self.assertTrue(extra['draft'])
+            self.assertTrue(extra['issues'][0]['removable'])
+            self.assertIn('remove', extra['action'])
+            remove = [dict(path=extra['issues'][0]['path'], remove=True)]
+            self.assertTrue(submit(revision=ok['revision'], changes=remove)['conflict'])
+            with self.assertRaises(ValueError):
+                submit(revision=extra['revision'], changes=[dict(path='/sections/0/text', remove=True)])
+            self.assertEqual(dest.read_bytes(), old)
+            ok = submit(revision=extra['revision'], changes=remove)
+            self.assertTrue(ok['validated'])
+            self.assertEqual(dest.read_bytes(), old)
             bad = submit(revision=ok['revision'], changes=[dict(path='/title', value=5)])
             self.assertFalse(bad['saved'])
             self.assertEqual(dest.read_bytes(), old)

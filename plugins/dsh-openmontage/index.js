@@ -28,10 +28,10 @@ const defs = [
   ['openmontage_save','按 save_order 先保存辅助产物，再在主产物携带 review。提案须先存 decision_log；proposal_packet.approval 仅传 {"status":"pending"}，不论是否有预授权。按原生 schema 校验并原子保存，失败仅留草稿。首次不填 revision；改已有文件传当前 revision。不能代签。',{
     ...reviewed,project,artifact:{type:'string',required:true},data:{type:'object',properties:{},additionalProperties:true,required:true},revision:{type:'string'}
   }],
-  ['openmontage_patch','仅传改动项，自动重新校验保存。每项用 issue 编号批改同一类错误或用具体 JSON Pointer path 修改单个字段。',{
+  ['openmontage_patch','仅传改动项，自动重新校验保存。用 issue 编号或 JSON Pointer path 配合 value 修改字段。仅草稿中标记 removable 的多余键可用 path 和 remove:true 移除，不传 value。',{
     ...reviewed,project,artifact:{type:'string',required:true},revision:{type:'string',required:true},
     changes:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
-      issue:{type:'integer'},path:{type:'string'},value:{type:'json',required:true}
+      issue:{type:'integer'},path:{type:'string'},value:{type:'json'},remove:{type:'boolean'}
     }}}
   }],
   ['openmontage_voice','脚本确认后一次传入待配音的全部段落，调用已授权的 ecnu-tts，自动复用成功音频、验证时长。仅在用户要求配音时使用。返回 blocked 时不要 sleep、绕过限额或循环重试。',{
