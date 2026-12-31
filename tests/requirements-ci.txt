@@ -1,0 +1,3 @@
+# Python 3.12 on a clean CI runner. No provider SDKs or model access.
+PyYAML==6.0.3
+jsonschema==4.25.1

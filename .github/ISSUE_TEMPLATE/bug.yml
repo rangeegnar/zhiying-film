@@ -1,0 +1,31 @@
+name: 缺陷报告
+description: 复现桌面、Film、模型配置或本地构建问题
+body:
+  - type: markdown
+    attributes:
+      value: 请只用虚构示例。不要粘贴密钥、原始会话、私人文件、带令牌的地址或完整轨迹。
+  - type: input
+    id: environment
+    attributes:
+      label: 版本、系统和安装方式
+      placeholder: 例如 v0.1.7 / Windows 11 + WSL Ubuntu / 本地构建
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 最小复现步骤
+      description: 如涉及制作，请注明阶段、模式以及是否启用配音。不需要提交真实素材。
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 预期与实际结果
+      description: 性能问题请列复现次数、耗时、失败次数及计时起止点。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏证据和已尝试的检查

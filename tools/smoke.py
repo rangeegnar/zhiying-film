@@ -21,7 +21,10 @@ try:
     if r.status==200:
         content=json.loads(data)
         print('injections',len(content),[item.get('name') for item in content if item.get('kind')=='global'][:21])
-    assert r.status==200
+    if r.status!=200 or not isinstance(content,list) or not content:
+        raise SystemExit('Desktop handshake failed or returned no injections')
 finally:
     proc.stdin.close()
-    print('closed',proc.wait(timeout=12))
+    code=proc.wait(timeout=12)
+    print('closed',code)
+    if code!=0:raise SystemExit(code)

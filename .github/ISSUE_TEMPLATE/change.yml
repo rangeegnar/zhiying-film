@@ -1,0 +1,16 @@
+name: 改进建议
+description: 描述使用场景、验收标准和影响面
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 当前行为和需要解决的问题
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: 如何判断完成
+      description: 请写出可验证的行为、兼容性要求或性能指标，不附个人配置和账户信息。
+    validations:
+      required: true

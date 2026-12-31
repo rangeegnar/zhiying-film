@@ -17,11 +17,13 @@ export PYTHONDONTWRITEBYTECODE=1
 hyperframes --version
 ''']
 r=subprocess.run(cmd,capture_output=True,text=True,timeout=80)
+prepared=False
 for ln in r.stdout.splitlines():
  if ln.startswith('{'):
   ob=json.loads(ln)
-  if ob.get('error'):print(ob['error'])
+  if ob.get('error'):raise SystemExit('OpenMontage preflight returned an error')
+  prepared=bool(ob.get('pipeline') and ob.get('stages') and ob.get('styles'))
   print('OpenMontage',ob.get('pipeline'),'stages',len(ob.get('stages',[])),'styles',len(ob.get('styles',[])))
  else:print(ln[:110])
-if r.returncode:print(r.stderr[-600:])
-sys.exit(r.returncode)
+if r.returncode:sys.exit(r.returncode)
+if not prepared:raise SystemExit('OpenMontage preflight did not return a populated manifest')
