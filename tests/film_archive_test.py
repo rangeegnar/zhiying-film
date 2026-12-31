@@ -90,12 +90,53 @@ class Archive(unittest.TestCase):
         for folder in [lib.root, dst.parent]:
             self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
 
-    def test_review_reuses_only_the_verified_archive_digest(self):
+    def workflow(self):
         src = Path(__file__).resolve().parents[1]/'plugins/dsh-openmontage/workflow.py'
         spec = importlib.util.spec_from_file_location('archive_workflow', src)
         worker = importlib.util.module_from_spec(spec)
         with patch.dict(os.environ, FILM_ENGINE_ROOT=str(self.root)), patch.object(sys, 'path', sys.path.copy()):
             spec.loader.exec_module(worker)
+        return worker
+
+    def test_uncached_review_decodes_to_end_and_only_then_publishes_the_sheet(self):
+        worker = self.workflow()
+        item = self.push(packet(b'q'))
+        movie = self.store.root/'one'/item['name']
+        project = worker.BASE/'one'
+        (project/'artifacts').mkdir(parents=True)
+        meta = dict(streams=[dict(codec_type='video', width=1920, height=1080, avg_frame_rate='30/1'),
+                             dict(codec_type='audio', duration='60')], format=dict(duration='60'))
+        sheet = project/'artifacts/om-review'/(worker.digest(movie)[:20]+'.jpg')
+        def emit(cmd, seconds):
+            if '-frames:v' in cmd:
+                Path(cmd[-1]).write_bytes(b'sample')
+            return '', 'max_volume: -10.4 dB'
+
+        with patch.object(worker, 'probe', return_value=meta), patch.object(worker, 'run', side_effect=emit) as run:
+            result = worker.inspect_video({}, project, movie)
+            run.assert_called_once()
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[cmd.index('-i')+1], movie)
+            self.assertIn('-xerror', cmd)
+            # The one-frame limit belongs only to the *second* output.
+            self.assertLess(cmd.index('volumedetect'), cmd.index('null'))
+            self.assertLess(cmd.index('null'), cmd.index('-frames:v'))
+            self.assertNotIn('-shortest', cmd)
+            self.assertTrue(result['technical_pass'])
+            self.assertEqual(result['peak_db'], '-10.4')
+            self.assertEqual(sheet.read_bytes(), b'sample')
+
+        def fail_late(cmd, seconds):
+            emit(cmd, seconds)
+            raise ValueError('late decode error')
+        retry = self.store.root/'one'/self.push(packet(b'r'))['name']
+        with patch.object(worker, 'probe', return_value=meta), patch.object(worker, 'run', side_effect=fail_late):
+            with self.assertRaisesRegex(ValueError, 'late decode error'):
+                worker.inspect_video({}, project, retry)
+        self.assertEqual(list(project.rglob('*.jpg')), [sheet])
+
+    def test_review_reuses_only_the_verified_archive_digest(self):
+        worker = self.workflow()
         data = packet(b'q')
         item = self.push(data)
         sha = hashlib.sha256(data).hexdigest()

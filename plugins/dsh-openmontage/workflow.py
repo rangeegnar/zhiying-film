@@ -268,25 +268,25 @@ def inspect_video(args,p,v,*,verified_sha256=None):
     folder.mkdir(exist_ok=True)
     sheet=local(folder/(stem[:20]+'.jpg'),BASE)
     ff=[BIN/'ffmpeg','-nostdin','-v','info','-hide_banner','-xerror','-protocol_whitelist','file','-i',v]
-    def decode():
-        _,log=run(ff+['-map','0:v:0','-map','0:a:0?']+(['-af','volumedetect'] if au else [])+['-f','null','-'],140)
-        peak=re.search(r'max_volume: ([\d.inf-]+) dB',log)
-        return peak[1] if peak else None
-    def sample():
-        if not sheet.exists():
-            # Always inspect the delivered file, not an editor preview.
-            with tempfile.TemporaryDirectory() as t:
-                tmp=Path(t)/'sheet.jpg'
-                vf=f'fps=12/{sec:.6f},scale=400:300:force_original_aspect_ratio=decrease,pad=400:300:(ow-iw)/2:(oh-ih)/2,tile=4x3'
-                run(ff+['-vf',vf,'-frames:v','1','-q:v','3',tmp],140)
-                output(sheet,tmp.read_bytes())
-        return rel(sheet)
-    with pool.ThreadPoolExecutor(max_workers=2) as group:
-        job1=group.submit(decode);job2=group.submit(sample)
-        peak=job1.result();contact=job2.result()
+    # Decode the delivered file to EOF even on cache hits. Only the second
+    # output has a frame limit; both outputs share the same input decoder.
+    ff+=['-map','0:v:0','-map','0:a:0?']
+    if au:
+        ff+=['-af','volumedetect']
+    ff+=['-f','null','-']
+    if sheet.exists():
+        _,log=run(ff,140)
+    else:
+        with tempfile.TemporaryDirectory() as t:
+            tmp=Path(t)/'sheet.jpg'
+            vf=f'fps=12/{sec:.6f},scale=400:300:force_original_aspect_ratio=decrease,pad=400:300:(ow-iw)/2:(oh-ih)/2,tile=4x3'
+            _,log=run(ff+['-vf',vf,'-frames:v','1','-q:v','3',tmp],140)
+            output(sheet,tmp.read_bytes())
+    match=re.search(r'max_volume: ([\d.inf-]+) dB',log)
+    peak=match[1] if match else None
     if au and (peak is None or float(peak)<-65):problems.append('音轨静音或音量过低')
     return dict(file=rel(v),sha256=stem,seconds=sec,fps=round(fps,3),video=vs,audio=au,peak_db=peak,
-                decode_ok=True,technical_pass=not problems,issues=problems,review_sheet=contact,
+                decode_ok=True,technical_pass=not problems,issues=problems,review_sheet=rel(sheet),
                 next='使用 read_image 审阅抽帧，并核对音画同步和事实。技术检查不等于最终审片。')
 
 def preview_times(times, duration):
