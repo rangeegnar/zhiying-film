@@ -40,7 +40,7 @@ def inputs():
     runtime_files += list(HERE.glob('*/package*.json')) + [ROOT / 'tools/runtime.sh']
     plugin_files = [path for path, _ in prepare.sources()]
     plugin_files += [ROOT / 'tools' / name for name in ('prepare.py', 'campus.py')]
-    plugin_files += [p for p in (ROOT / 'themes/ecnu').rglob('*') if p.is_file()]
+    plugin_files += [p for p in (ROOT / 'themes').rglob('*') if p.is_file()]
     return fingerprint(runtime_files), fingerprint(plugin_files)
 
 
@@ -119,7 +119,7 @@ def provision(state, engine, plugins, doctor):
     if state.get('plugins') != plugins:
         if doctor:
             raise ValueError('插件需要更新，请重新运行启动脚本')
-        print('装配 Film 插件和公开主题…')
+        print('装配 Film 插件、华东师大主题和花狮开场…')
         if 'hashes' in state:
             if verify(full=True) != state['hashes']:
                 raise ValueError('拒绝覆盖手工修改的构建')

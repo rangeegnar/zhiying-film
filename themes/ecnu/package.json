@@ -3,7 +3,7 @@
   "version": "1.1.2",
   "private": true,
   "type": "module",
-  "description": "华师红明暗配色、对话状态动效与 Film 侧栏样式",
+  "description": "知映 · 丽娃河畔｜华师红桌面视觉与校园首页",
   "main": "./host.js",
   "exports": {
     ".": "./host.js",
@@ -25,5 +25,13 @@
         "@deepseek-ai/dsh-client-ui-theme"
       ]
     }
-  }
+  },
+  "files": [
+    "host.js",
+    "client.js",
+    "cordis.patch.yml",
+    "SourceHanSerifCN-VF.ttf",
+    "LICENSE.txt",
+    "README.md"
+  ]
 }

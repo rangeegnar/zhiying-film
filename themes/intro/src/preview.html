@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ECNU · ZHIYING 开场预览</title>
+<style>
+  html,body {margin:0;background:#fff;height:100%;overflow:hidden}
+  body[data-ds-dark-theme]{background:#060408}
+  #art{position:absolute;inset:0}
+  button{display:none;position:fixed;bottom:6vh;left:50%;transform:translateX(-50%);cursor:pointer;align-items:center;gap:.6em;font:15px system-ui,sans-serif;letter-spacing:.06em;padding:.68em 1.4em;color:#ffedda;border-radius:2em;border:1px solid #e9b7876b;background:#2d1218}
+  body:not([data-ds-dark-theme]) button{background:#fff;color:#98112e;border-color:#c32a4644}
+  body:not([data-ds-dark-theme]) button:hover{background:#fff1ef}
+  button:hover{background:#4d1b21}
+</style>
+<div id="art" aria-label="华东师范大学小花狮乘火箭，ECNU ZHIYING"></div>
+<button id="replay" type="button">↻　重新播放</button>
+<script>
+/* MOTION_SOURCE */
+if(new URLSearchParams(location.search).get('theme')==='dark')document.body.setAttribute('data-ds-dark-theme','')
+const draw = createIntro(document.querySelector('#art'))
+const replay = document.querySelector('#replay')
+function play(){
+  replay.style.display = 'none'
+  const start = performance.now()
+  function step(now){
+    const t = now - start
+    draw(Math.min(SHOW,t))
+    if(t < SHOW)requestAnimationFrame(step)
+    else replay.style.display='flex'
+  }
+  requestAnimationFrame(step)
+}
+replay.onclick = play
+if(new URLSearchParams(location.search).has('frame')) window.frame = draw
+else play()
+</script></html>

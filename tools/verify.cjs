@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('fs'),path=require('path')
-module.exports=async({main,app,log,delay,workspace})=>{
+module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  const wc=main.webContents
  fs.mkdirSync(path.resolve(__dirname,'../checks'),{recursive:true})
  wc.setBackgroundThrottling(false)
@@ -9,7 +9,17 @@ module.exports=async({main,app,log,delay,workspace})=>{
    await run('(()=>{const e=document.querySelector("[contenteditable=true]");e.focus();const r=document.createRange();r.selectNodeContents(e);const s=window.getSelection();s.removeAllRanges();s.addRange(r)})()')
    await wc.insertText(value);await delay(500)
  }
- const photo=async id=>{const image=await wc.capturePage();fs.writeFileSync(path.resolve(__dirname,'../checks/'+id+'.png'),image.resize({width:1120}).toPNG())}
+ const shots=new Map()
+ const photo=async id=>{
+   // A hidden Electron window may return its previous compositor frame first.
+   await wc.capturePage()
+   await delay(170)
+   const image=await wc.capturePage()
+   assert(!image.isEmpty())
+   const data=image.resize({width:1120}).toPNG()
+   fs.writeFileSync(path.resolve(__dirname,'../checks/'+id+'.png'),data)
+   if(docs&&['intro','clean','film'].includes(id))shots.set(id,data)
+ }
  const page=()=>run('document.body.innerText')
  const wait=async(f,t=12000)=>{let start=Date.now();while(!await f()){if(Date.now()-start>t)throw Error('Timeout: '+f.toString().slice(0,85));await delay(250)}}
  const click=async selector=>{const ok=await run('(()=>{let el=document.querySelector('+JSON.stringify(selector)+');if(!el)return false;el.click();return true})()');if(!ok)throw Error('not found '+selector);await delay(480)}
@@ -33,12 +43,27 @@ module.exports=async({main,app,log,delay,workspace})=>{
  step('PASS menu hidden; Alt does not reveal it; accelerator and editing roles retained')
  assert(!menu.items.flatMap(m=>[m,...m.submenu.items]).some(m=>m.label.includes('知映')))
  step('PASS stock name and native menu')
- for(let i=0;i<51;i++){
-  const custom=await run('!!document.querySelector("[data-playing=ecnu-zhiying],[data-brand=zhiying]")')
-  assert(!custom,'Unexpected branded intro')
+ const theme=!flags.includes('--without-theme')
+ const motion=!(await run('matchMedia("(prefers-reduced-motion: reduce)").matches'))
+ const intro=motion&&!flags.includes('--without-intro')
+ let seen=false
+ const playing=()=>run('!!document.querySelector("[data-playing=ecnu-zhiying]")')
+ const deadline=Date.now()+35000
+ let readyAt=0
+ while(Date.now()<deadline){
+  if(await playing()){
+   assert(intro,'Unexpected branded intro')
+   if(!seen){seen=true;await delay(1950);await photo('intro')}
+  }
+  if(!readyAt&&await run('!!document.querySelector("[contenteditable=true]")'))readyAt=Date.now()
+  if(readyAt&&Date.now()-readyAt>1500&&(!intro||seen))break
   await delay(100)
  }
- step('PASS no ECNU or custom splash throughout startup')
+ assert(readyAt,'DSH did not finish loading its plugins')
+ assert.equal(seen,intro,'Intro did not follow its switch / motion preference')
+ await wait(async()=>!(await playing()))
+ assert.equal(await run('document.body.hasAttribute("data-ecnu-design")'),theme)
+ step('PASS appearance theme='+theme+' intro='+seen+' motion='+motion)
  step('Start '+wc.getURL()+' '+(await page()).slice(0,170).replaceAll('\n','|'))
  await photo('home')
  step(await run('JSON.stringify([...document.querySelectorAll("button")].map(b=>b.ariaLabel||b.title).filter(Boolean).slice(0,27))'))
@@ -52,8 +77,8 @@ module.exports=async({main,app,log,delay,workspace})=>{
  assert(!(await run('!!document.querySelector("[data-brand=zhiying]")')))
  assert(!(await page()).includes('知映 · mon5'))
  assert(/探索未至之境|Into the Unknown/.test(await page()))
- assert(!(await page()).includes('知映'))
- step('PASS stock DSH landing page; no custom brand')
+ assert.equal(await run('!!document.querySelector(".ec-title")'),theme)
+ step('PASS DSH landing page and selected theme')
  await run('document.querySelector(\'[contenteditable=true]\').focus()')
  const opened=Date.now()
  await erase('/film')
@@ -68,7 +93,7 @@ module.exports=async({main,app,log,delay,workspace})=>{
  await press('恢复默认')
  await wait(()=>run('document.querySelector("[contenteditable=true]").innerText.trim()==="/film"'))
  step('PASS Film mode can switch and reset without submitting a job')
- await wc.insertText(' 介绍 Raft 共识算法');await delay(550)
+ await wc.insertText(' 介绍 Raft 共识算法');await delay(1100)
  await photo('film')
  assert(await run('document.querySelectorAll("button[inert][aria-disabled=true]").length>=2'))
  step('PASS native send and model are locked')
@@ -102,7 +127,7 @@ module.exports=async({main,app,log,delay,workspace})=>{
  assert(await run('!document.querySelector("button[inert][aria-disabled=true]")'))
  step('PASS delete closes and unlocks')
  const fixtures=path.join(__dirname,'fixtures')
- if(fs.existsSync(fixtures)){
+ if(!docs&&fs.existsSync(fixtures)){
    const files=fs.readdirSync(fixtures).filter(x=>/\.(docx|png)$/.test(x)).map(x=>[x,fs.readFileSync(path.join(fixtures,x)).toString('base64')])
    await run('(()=>{const input=document.querySelector("input[type=file]");const list=new DataTransfer();for(const [n,b] of '+JSON.stringify(files)+'){list.items.add(new File([Uint8Array.from(atob(b),s=>s.charCodeAt(0))],n,{type:n.endsWith("png")?"image/png":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}))}input.files=list.files;input.dispatchEvent(new Event("change",{bubbles:true}))})()')
    await delay(1800)
@@ -114,6 +139,13 @@ module.exports=async({main,app,log,delay,workspace})=>{
    step('PASS Image and Office attachments')
  }else step('SKIP attachment UI: optional tools/fixtures missing')
  assert(!main.isMenuBarVisible())
+ if(docs){
+   assert.equal(shots.size,3,'需要两个默认插件和正常动画才能更新 README')
+   const folder=path.resolve(__dirname,'../docs/screenshots')
+   fs.mkdirSync(folder,{recursive:true})
+   for(const [id,data] of shots)fs.writeFileSync(path.join(folder,id+'.png'),data)
+   step('PASS README screenshots')
+ }
  step('PASS VERIFY')
  }catch(e){step('FAILED '+e.message);await photo('failure');process.exitCode=1}
  finally{app.quit()}

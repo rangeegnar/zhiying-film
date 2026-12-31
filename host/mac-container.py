@@ -75,6 +75,8 @@ class Forward(socketserver.BaseRequestHandler):
                     if not data:return
                     (b if src==a else a).sendall(data)
 ENV=dict(PATH='/usr/local/bin:/usr/bin:/bin',HOME=str(HOME),USER='film',LANG='C.UTF-8',SHELL='/bin/bash',FILM_ENGINE_ROOT=str(ROOT))
+if '--without-theme' in sys.argv:ENV['FILM_DESIGN']='0'
+if '--without-intro' in sys.argv:ENV['FILM_INTRO']='0'
 def main():
     key=json.loads(sys.stdin.readline(4096))
     lock=(HOME/'.film-lock').open('a')

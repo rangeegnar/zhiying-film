@@ -12,6 +12,10 @@ home=Path.home()
 base=home/'.local/share/zhiying-film'
 test='--test' in sys.argv
 state=base/('qa-library017' if test else 'user')
+if test and '--fresh-docs' in sys.argv:
+    if '--library' in sys.argv:raise ValueError('Documentation requires the isolated library')
+    docs_state=tempfile.TemporaryDirectory(prefix='film-docs-')
+    state=Path(docs_state.name)
 library=state/'projects'
 root='/home/film/mon5'
 sand='/home/film'
@@ -79,6 +83,8 @@ def setup(b):
 def command(b):
     eng=b['engine']
     args=['bwrap','--unshare-all','--die-with-parent','--new-session','--clearenv','--cap-drop','ALL','--ro-bind','/usr','/usr']
+    if '--without-theme' in sys.argv:args+=['--setenv','FILM_DESIGN','0']
+    if '--without-intro' in sys.argv:args+=['--setenv','FILM_INTRO','0']
     for x in ['bin','sbin','lib','lib64']:args+=['--symlink','usr/'+x,'/'+x]
     args+=['--proc','/proc','--dev','/dev','--tmpfs','/tmp','--tmpfs','/dev/shm','--tmpfs','/run','--dir','/etc']
     def mount(src,dst,write=False):

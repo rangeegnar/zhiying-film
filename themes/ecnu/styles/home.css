@@ -1,0 +1,33 @@
+body[data-ecnu-design]{
+ --zy-etch:#414c45;--zy-mist:#a39e91;--zy-sun:#cb493e;--zy-page:var(--ec-bg);--zy-red:var(--ec-red);
+ &[data-ds-dark-theme]{--zy-etch:#d7d2c5;--zy-mist:#877f74;--zy-sun:#bd534c}
+ & .ec-mast{display:flex;align-items:center;justify-content:center;gap:clamp(7px,1.3vw,19px);flex:none;max-width:100%;margin:8px auto clamp(12px,2.4vh,28px);pointer-events:none;user-select:none}
+ & .ec-school{width:186px;min-width:0}
+ & .ec-school img{width:100%;height:auto;display:block}
+ & .ec-motto{width:205px;min-width:0;height:auto}
+ & .ec-divider{height:24px;border-inline-start:1px solid color-mix(in srgb,var(--ec-red) 32%,transparent)}
+ & .ec-school .ec-moon, &[data-ds-dark-theme] .ec-school .ec-sun{display:none}
+ &[data-ds-dark-theme] .ec-school .ec-moon{display:block}
+ &[data-ds-dark-theme] .ec-motto{filter:brightness(0) invert(1)}
+ &:not([data-ecnu-design~=school]) :is(.ec-school,.ec-divider),&:not([data-ecnu-design~=motto]) :is(.ec-motto,.ec-divider){display:none}
+ &:not([data-ecnu-design~=school]):not([data-ecnu-design~=motto]) .ec-mast{display:none}
+ /* Keep the localized native headline and the native input tree. Only the decorative label is suppressed. */
+ & [data-content-phase=hero] span[class*=_previewBadge]:not([role],[tabindex],:has(*)){display:none}
+ & [data-content-phase=hero] [class*=_headline]:has(.zy-river){
+  flex-direction:column;align-items:center;row-gap:clamp(10px,2vh,22px);
+  & [class*=_fishHitbox]{width:100%}
+  & [class*=_titleGroup]{color:var(--ec-ink);letter-spacing:.055em}
+ }
+ & .zy-river{display:grid;width:min(100%,620px,65vh);place-items:center;pointer-events:none;user-select:none}
+ & .zy-river svg{width:100%;height:auto;max-height:16vh;display:block}
+ &:not([data-ecnu-design~=river]) .zy-river{display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+ body[data-ecnu-design~=motion]:not(:has([data-playing])) .zy-playhead{animation:ec-cue 1.35s cubic-bezier(.16,.79,.24,1) both}
+ body[data-ecnu-design~=motion] .zy-glint{animation:ec-shimmer 5s ease-in-out infinite alternate}
+}
+@keyframes ec-cue{from{transform:translateX(-235px);opacity:.1}to{transform:translateX(0);opacity:1}}
+@keyframes ec-shimmer{to{transform:translateX(7px);opacity:.57}}
+@media(max-height:735px){body[data-ecnu-design] .zy-river{width:min(100%,49vh)}body[data-ecnu-design] .ec-mast{margin:3px auto 12px}}
+@media(max-height:585px){body[data-ecnu-design] .zy-river{display:none}}
+@media(max-height:470px){body[data-ecnu-design] .ec-mast{display:none}}

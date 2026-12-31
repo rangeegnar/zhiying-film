@@ -150,10 +150,17 @@ bash -n tools/launch-mac.sh
 
 切换库时，请先结束任务。Windows 和 Linux 在首次打开新位置时复制同一用户配置下缺少的 `film-<12 位十六进制>` 项目，不覆盖同名目录；不要手动移除资料库标记。还原时可重新打开原版本，旧项目原件保留，新版新增资料需要单独备份。
 
-## 校园主题与本机复用
+## 独立外观插件
 
-使用 main 的 Host 与插件包配套构建。标准 `python3 -IB tools/prepare.py` 仅装配仓库内的主题代码、Film 插件和干净的示例配置，不查找旧安装。改动主题后重新装配插件并重启。运行 `python3 -IB tests/campus_test.py` 可离线检查主题加载、卸载和素材边界（需要 Node 24）。
+标准启动和 `python3 -IB tools/prepare.py` 会从仓库内的源文件分别构建华东师大主题与花狮开场，无需旧版资源目录或 `--legacy-campus`。运行以下命令可不依赖桌面环境生成标准插件包：
 
-仅供已拥有旧桌面主题的用户：准备运行时后，在 WSL 中显式执行 `python3 -IB tools/prepare.py --legacy-campus "/mnt/c/path/to/old-desktop/resources"`，再构建桌面。该选项仅复用与 1.1.2 个人主题及 1.0.0 开场完全匹配的本地文件，校验失败就停止；不导入旧版 Film 工具、账户、会话或项目。开场注册写入新用户的示例配置，不覆盖已有配置。此类个人构建和素材不要上传或对外分发。要恢复公开构建，在全新构建目录使用标准命令，不要发布个人包。
+```sh
+python3 -IB tools/campus.py theme  # dist/addons/dsh-ecnu-design-1.1.2.tgz
+python3 -IB tools/campus.py intro  # dist/addons/dsh-ecnu-intro-1.0.0.tgz
+```
+
+两个插件默认预装并启用，不要重复安装。按 Ctrl+Alt+P（Mac：⌘⌥P）管理外观，选择单个插件、恢复 DSH 原生外观或启用全部。设置写入 Electron 用户目录的 `appearance.json`，不写 DSH 配置；待当前任务完成后退出并重启。手动在旧 DSH 配置重复注册过这两个插件时，请先移除自行添加的重复注册。仅本次禁用可在源码版 Electron 的 `app` 参数后添加 `--without-theme` 和/或 `--without-intro`。
+
+用 `python3 -IB tests/campus_test.py` 和 `node --test tests/appearance.test.mjs` 检查两个包及开关。素材校验值在 `tools/campus.py`，变更时应审查来源、许可和哈希。分发边界见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
 新安装使用独立的 zhiying-film 数据目录，旧目录保持不变。模型服务凭证请按上方「真实模型调用」单独配置，不要提交到 Git。

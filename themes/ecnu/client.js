@@ -2,10 +2,12 @@ window.__ModuleLoader__.load({
   id:'dsh-ecnu-design',
   factory(require) {
     const R=require('react'),h=R.createElement
+    const art=/* ART */ null
     const css=/* SHEET */ null
     /* PALETTE */
+    /* RIVER */
     const prefKey='ecnu-design.v1'
-    const options={motion:'校园微动效',serif:'标题衬线字体',adapters:'插件视觉适配'}
+    const options={school:'校徽与校名',motto:'校训题字',river:'丽娃河插画',motion:'校园微动效',serif:'思源宋体',adapters:'插件视觉适配'}
     const read=()=>{
       let saved={}
       try{saved=JSON.parse(localStorage.getItem(prefKey)||'{}')||{}}catch{}
@@ -20,10 +22,17 @@ window.__ModuleLoader__.load({
         try{localStorage.setItem(prefKey,JSON.stringify(p))}catch{}
         setValue(p)
       }
-      return h('details',{className:'ec-options'},h('summary',null,'华师大外观'),
+      return h('details',{className:'ec-options'},h('summary',null,'知映外观'),
         h('div',null,...Object.entries(options).map(([k,label])=>h('label',{key:k},
           h('input',{type:'checkbox',checked:value[k],onChange:e=>save({...value,[k]:e.target.checked})}),label))),
         h('button',{type:'button',onClick:()=>save({})},'恢复默认'))
+    }
+    function Frame({hero,children}){
+      return h(R.Fragment,null,children,hero&&h('div',{className:'ec-mast'},
+        h('span',{className:'ec-school'},h('img',{className:'ec-sun',alt:'华东师范大学',src:art['ecnu-red.svg'],draggable:false}),
+          h('img',{className:'ec-moon',alt:'华东师范大学',src:art['ecnu-white.svg'],draggable:false})),
+        h('span',{className:'ec-divider','aria-hidden':true}),
+        h('img',{className:'ec-motto',alt:'求實創造　為人師表',src:art['motto.svg'],draggable:false})))
     }
     // RunningStatus owns the clock and the accessible live region. Keep its
     // original text nodes, including the inert copy used for the highlights.
@@ -87,7 +96,11 @@ window.__ModuleLoader__.load({
     return {inject:['theme','slots'],apply(ctx){
       ctx.effect(()=>ctx.theme.overrideTokens('ecnu:paper',palette),'ECNU: theme')
       const seat=(name,options,component)=>ctx.slots.inject(name,()=>ctx.slots.register({name,...options},component))
+      seat('sidebar.brand.name',{priority:-37},()=>h('b',{className:'ec-title'},'知映'))
+      seat('sidebar.brand.mark',{priority:-37},({size=24})=>h('img',{src:art['mark.svg'],className:'ec-mark',width:size,height:size,alt:'',draggable:false}))
       seat('settings.general.item',{order:12,id:'ecnu-design-options'},Options)
+      seat('conversation.hero.frame',{order:70,id:'ecnu-imprint'},Frame)
+      seat('conversation.hero.brand.mark',{priority:-37},RiverPlate)
       ctx.effect(mount,'ECNU: decorative CSS and appearance preferences')
     }}
   }

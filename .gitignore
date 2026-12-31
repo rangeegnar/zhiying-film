@@ -5,6 +5,9 @@
 /tools/fixtures/
 /host/archives.json
 /film-library.txt
+/themes/intro/preview.html
+/themes/intro/lib/client.js
+/themes/intro/ecnu.local.yml
 node_modules/
 __pycache__/
 *.py[cod]
@@ -22,6 +25,9 @@ __pycache__/
 *.exe
 *.dll
 *.png
+!/docs/screenshots/clean.png
+!/docs/screenshots/film.png
+!/docs/screenshots/intro.png
 *.mp4
 *.docx
 *.pdf

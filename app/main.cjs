@@ -4,12 +4,16 @@ const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('n
 const {spawn}=require('node:child_process')
 const readline=require('node:readline')
 const qa=!app.isPackaged&&process.argv.includes('--verify-zhiying')
+const docs=qa&&process.argv.includes('--update-readme')
 const product=path.resolve(__dirname,'..'),front=path.join(product,'build','frontend')
 const baseURL='dsh-app://app/'
 const name=app.getName()
 let workspace,filmRoot,archiveDir
 const locations=require('./locations.cjs')
-const store=path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA-library017':'ZhiYingFilm')
+const {preferences}=require('./appearance.cjs')
+let appearance
+const store=docs?fs.mkdtempSync(path.join(app.getPath('temp'),'film-docs-')):
+  path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA-library017':'ZhiYingFilm')
 app.setPath('userData',store)
 app.setAppUserModelId('cn.zhiying.Film')
 app.commandLine.appendSwitch('lang','zh-CN')
@@ -34,8 +38,12 @@ function fail(message){
 const stages={library:'正在核对项目资料并保留旧版工程',runtime:'首次启动 · 正在准备 DSH',engine:'首次启动 · 正在准备渲染环境',plugins:'正在装载 Film 1.3',montage:'正在准备 OpenMontage',host:'正在打开本地工作区'}
 const delay=ms=>new Promise(r=>setTimeout(r,ms))
 async function launchHost(){
+  if(docs&&(process.platform==='darwin'||process.env.FILM_TEST_LIBRARY||appearance.flags.length))
+    throw Error('README 截图需在 Windows 或 Linux 使用默认插件、空白测试工作区')
   workspace=locations.configured(product,qa,app.isPackaged)
   const [program,args,extra]=locations.host(product,workspace,qa)
+  args.push(...appearance.flags)
+  if(docs)args.push('--fresh-docs')
   return new Promise((resolve,reject)=>{
     child=spawn(program,args,{cwd:product,windowsHide:true,stdio:['pipe','pipe','pipe']})
     extra?.init(child)
@@ -125,6 +133,12 @@ function menu(){
     {label:name,submenu:[
       {label:'关于 DeepSeek Harness',click:()=>dialog.showMessageBox(main,{title:'关于 DeepSeek Harness',message:name,detail:'DeepSeek Harness 0.4.0-rc.1\nFilm 1.3  ·  OpenMontage\n本地集成版 '+app.getVersion()+'（非官方发行）',buttons:['好']})},
       {label:'打开项目资料目录',accelerator:'CmdOrCtrl+Alt+O',click:()=>workspace&&shell.openPath(workspace)},
+      {label:'外观插件',accelerator:'CmdOrCtrl+Alt+P',click:()=>{
+        const items=appearance.menu().map(item=>!item.click?item:{...item,click:entry=>{
+          try{item.click(entry)}catch{dialog.showErrorBox('外观插件','无法保存设置，请检查用户目录写入权限。')}
+        }})
+        Menu.buildFromTemplate(items).popup({window:main})
+      }},
       ...(process.platform!=='darwin'?[{label:'打开成片目录',accelerator:'Ctrl+Shift+O',click:()=>archiveDir&&shell.openPath(archiveDir)}]:[]),
       {label:'打开运行日志',click:()=>shell.showItemInFolder(logfile)},{type:'separator'},
       {label:'退出 DeepSeek Harness',accelerator:'Alt+F4',click:()=>main.close()}]},
@@ -133,6 +147,7 @@ function menu(){
   ]))
 }
 async function run(){
+  appearance=preferences(store,qa,process.argv)
   log('Start '+app.getVersion()+' / '+process.versions.electron)
   const ses=session.fromPartition('persist:studio')
   ses.setPermissionRequestHandler((_web,perm,done)=>done(false))
@@ -186,7 +201,7 @@ async function run(){
   await main.loadURL(baseURL)
   if(!qa)main.show()
   started=true;log('Desktop document loaded')
-  if(qa)await require('../tools/verify.cjs')({main,app,delay,log,workspace})
+  if(qa)await require('../tools/verify.cjs')({main,app,delay,log,workspace,flags:appearance.flags,docs})
 }
 app.on('before-quit',event=>{
   if(child){event.preventDefault();if(!ending||!quitting){

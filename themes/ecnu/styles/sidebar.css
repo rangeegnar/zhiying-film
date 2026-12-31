@@ -1,4 +1,6 @@
 body[data-ecnu-design] [data-slot=sidebar]{
+ & .ec-mark{display:block;object-fit:contain;border-radius:23%}
+ & .ec-title{font-weight:700;color:var(--ec-red);letter-spacing:.08em}
  & [data-slot="sidebar.session.action"]>button:enabled{background-color:var(--ec-seal);color:white;border-color:var(--ec-seal)}
  & [data-slot="sidebar.session.action"]>button:enabled:hover{background-color:var(--ec-hover)}
  & :is([class*=_panelEntryActive] button,[data-row-key^="session:"][class*=_selected]){color:var(--ec-red);background-color:var(--ec-tint);box-shadow:inset 2px 0 var(--ec-red)}

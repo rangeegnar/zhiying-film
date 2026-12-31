@@ -14,9 +14,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
 from prepare import digest, sources
-from campus import theme_files
+from campus import ASSETS, theme_files, intro_files
 
 VERSION = r'v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)'
+SCREENSHOTS = {f'docs/screenshots/{name}.png' for name in ('clean','film','intro')}
 
 
 def git(*args):
@@ -49,7 +50,7 @@ def files_at_head():
                 'Review new source path: ' + name)
         require(not (set(path.parts) & {'node_modules','fixtures','__pycache__','sessions','projects'})
                 and not path.name.startswith('.env')
-                and (name == 'start.cmd' or path.suffix.lower() in {
+                and (name in ASSETS or name in SCREENSHOTS or name == 'themes/intro/src/preview.html' or name == 'start.cmd' or path.suffix.lower() in {
                     '.md','.py','.cjs','.js','.mjs','.sh','.command','.ps1','.cs',
                     '.json','.conf','.yml','.yaml','.css','.txt',''}),
                 'Unexpected source file: ' + name)
@@ -66,20 +67,26 @@ def assemble(source, plugins, version):
         require(sorted(entries) == sorted(prefix+n for n in tracked), 'Unexpected ZIP contents')
         for name in tracked:
             data = archive.read(prefix+name)
+            if name in SCREENSHOTS:
+                require(data.startswith(b'\x89PNG\r\n\x1a\n') and len(data) < 3_000_000,
+                        'Expected README screenshot: ' + name)
             require((ROOT/name).read_bytes() == data, 'Working tree differs: ' + name)
             require(not re.search(rb'-----BEGIN (?:[A-Z]+ )?PRIVATE KEY|github_pat_[a-zA-Z0-9_]{20,}|'
                                   rb'gh[pousr]_[a-zA-Z0-9]{28,}|sk-[a-zA-Z0-9_-]{20,}', data),
                     'Possible private key: ' + name)
 
-    # Use the same allowlist as local packaging but never enable a legacy skin.
+    # Only the reviewed add-on assets, never preferences or old installations.
     payload = {}
     for src, name in sources():
         require(src.relative_to(ROOT).as_posix() in tracked, 'Untracked plugin input')
         payload[name] = src.read_bytes()
-    for path in (ROOT/'themes/ecnu').rglob('*'):
+    for path in (ROOT/'themes').rglob('*'):
+        if path.relative_to(ROOT).as_posix() in {'themes/intro/lib/client.js', 'themes/intro/preview.html', 'themes/intro/ecnu.local.yml'}:
+            continue
         require(not path.is_symlink() and (not path.is_file() or path.relative_to(ROOT).as_posix() in tracked),
                 'Untracked or linked theme input')
     payload.update(theme_files())
+    payload.update(intro_files())
     with plugins.open('xb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as gz:
         with tarfile.open(mode='w', fileobj=gz) as archive:
             for name, data in sorted(payload.items()):

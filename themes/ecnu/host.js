@@ -1,10 +1,10 @@
 // Same-origin authenticated font. No filesystem or model access in the renderer.
-import {createReadStream,existsSync} from 'node:fs'
+import {createReadStream} from 'node:fs'
 import {pipeline} from 'node:stream'
 export const name = 'dsh-ecnu-design'
 export const inject = ['webServer']
 export function apply(ctx) {
-  if(existsSync(new URL('./SourceHanSerifCN-VF.ttf',import.meta.url)))ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/ecnu-design/serif-v1.ttf',auth:'required',
+  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/ecnu-design/serif-v1.ttf',auth:'required',
     handler(req,res,peer){
       if(!peer||res.destroyed)return
       if(req.method!=='GET'){res.writeHead(405);res.end();return}

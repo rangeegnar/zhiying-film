@@ -1,4 +1,8 @@
 /* Static paint only. Never hide #root or change the native intro's lifetime. */
+@font-face{
+ font-family:"ECNU Serif";font-style:normal;font-weight:200 900;font-display:optional;
+ src:local("Source Han Serif SC"),url("/ecnu-design/serif-v1.ttf") format("truetype")
+}
 body[data-ecnu-design]{
  --ec-bg:#f7f6f2;--ec-pane:#fffefa;--ec-edge:#eeede8;--ec-ink:#191919;--ec-sub:#655f5a;
  --ec-line:#dcdad1;--ec-tint:#f4e3e2;--ec-red:#a6192e;--ec-seal:#a6192e;--ec-hover:#8b1627;
