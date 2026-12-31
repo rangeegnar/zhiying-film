@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {rememberGuide,reuseGuide} from '../plugins/film/dsh-film-engine/guides.js'
 import {voiceTiming,slotReport,draftTracks} from '../plugins/film/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
 import {filmTextChoice} from '../plugins/film/dsh-film-command/saved.js'
@@ -89,4 +90,38 @@ test('draft distinguishes a restarted turn from blocked speech without altering 
   tracks.a={file:'audio.mp3',seconds:1}
   assert.equal(draftTracks({voice:'enabled',tracks}),tracks)
   assert.equal(draftTracks({voice:'',tracks}),null)
+})
+
+
+test('automatic handoff reuses only the exact director text delivered this turn',()=>{
+  const path='/engine/skills/director.md',skill='skills/director.md'
+  const packet={skill,guide:'导演要求\n\nCheck sources.\n',required_fields:{brief:['sources']},
+    contracts:{brief:{type:'object'}},human_approval_default:true,review_focus:['evidence']}
+  const lines=packet.guide.trimEnd().split('\n').map((text,i)=>({number:i+1,text}))
+  const read={value:{path,lines,offset:1,totalLines:3},content:[{type:'text',text:'1: 导演要求\n2: \n3: Check sources.'}]}
+  const fresh=()=>new Map([[path,null]])
+  const handoff=(reads,source=packet)=>{
+    const out=structuredClone(source)
+    reuseGuide(reads,'/engine',out)
+    return out
+  }
+  for(const result of [
+    {...read,isError:true},{...read,content:[{type:'text',text:'spill'}]},
+    ...[{path:'/foreign/director.md'},{offset:2},{totalLines:4},{lines:lines.slice(1)},
+        {lines:[lines[0],lines[2],lines[1]]}].map(patch=>({...read,value:{...read.value,...patch}}))
+  ]){
+    const reads=fresh()
+    rememberGuide(reads,result)
+    assert.deepEqual(handoff(reads),packet)
+  }
+  const reads=fresh()
+  rememberGuide(reads,read)
+  const {guide,...rest}=packet
+  assert.deepEqual(handoff(reads),{...rest,guide_loaded:true})
+  assert.equal(handoff(reads,{...packet,guide:guide+'updated'}).guide,guide+'updated')
+  assert.equal(handoff(reads,{...packet,skill:'skills/other.md'}).guide,guide)
+  assert.deepEqual(handoff(reads,{skill,read_skill:skill}),{skill,read_skill:skill})
+  assert.deepEqual(handoff(fresh()),packet)
+  reads.clear()
+  assert.deepEqual(handoff(reads),packet)
 })

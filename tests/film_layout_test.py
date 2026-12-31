@@ -22,6 +22,7 @@ class FilmLayout(unittest.TestCase):
         self.assertEqual(entries, [prefix + 'local-plugins/film/' + m + '/index.js' for m in modules])
         self.assertFalse(any(name.startswith('local-plugins/film-v') for name in files))
 
+        self.assertIn('local-plugins/film/dsh-film-engine/guides.js', files)
         versions = set()
         for module in modules:
             bundle = 'local-plugins/film/' + module + '/'
