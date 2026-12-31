@@ -220,7 +220,8 @@ def brief():
 
 class Checks(unittest.TestCase):
     def test_preview_ranges(self):
-        from workflow import preview_times
+        with patch.dict(os.environ, {'FILM_ENGINE_ROOT':ROOT or str(ADAPTER)}):
+            from workflow import preview_times
         self.assertEqual(preview_times([1.05,0,0.4],2), '0,0.4,1.05')
         for points in ([], [0]*25, [True], [1,1], [-1], [2], [float('nan')]):
             with self.assertRaises(ValueError):

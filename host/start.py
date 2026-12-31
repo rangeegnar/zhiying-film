@@ -6,11 +6,13 @@ host=Path(__file__).resolve().parent
 sys.path.insert(0,str(host))
 import gateway
 import film_archive
+import storage
 pkg=host.parent/'build'
 home=Path.home()
 base=home/'.local/share/zhiying-film'
 test='--test' in sys.argv
-state=base/('qa-native' if test else 'user')
+state=base/('qa-library016' if test else 'user')
+library=state/'projects'
 root='/home/film/mon5'
 sand='/home/film'
 def send(**data):print(json.dumps(data,separators=(',',':')),flush=True)
@@ -60,7 +62,7 @@ def setup(b):
         now=time.strftime('%Y-%m-%dT%H:%M:%S.000Z',time.gmtime())
         times=dict(createdAt=now,updatedAt=now)
         seed={'unit':{'name':'workspace','version':3},'global':dict(initialized=True,workspaceIds=[w],archivedSessionIds=[],pinnedSessionIds=[]),
-         'tables':dict(workspaces={w:dict(title='mon5',defaultEnvironmentId=e,sessionIds=[],**times)},
+         'tables':dict(workspaces={w:dict(title='Film',defaultEnvironmentId=e,sessionIds=[],**times)},
                        environments={e:dict(resources=[dict(kind='dir',path=root)],**times)})}
         tmp=data.with_suffix('.seed');tmp.write_text(json.dumps(seed));tmp.replace(data)
     (state/'film-library').mkdir(exist_ok=True)
@@ -88,7 +90,7 @@ def command(b):
     mount(eng/'mon5-tools',sand+'/.local/share/mon5-tools')
     mount(state/'studio',root,True)
     mount(eng/'.venv',root+'/.venv')
-    mount(state/'projects',root+'/projects',True)
+    mount(library,root+'/projects',True)
     mount(state/'film-library',root+'/film-library')
     mount(eng/'remotion-composer/node_modules',root+'/remotion-composer/node_modules')
     args+=['--tmpfs',root+'/remotion-composer/node_modules/.cache']
@@ -119,6 +121,7 @@ class Front(socketserver.ThreadingTCPServer):
     request_queue_size=64
     def handle_error(self,*a):pass
 def main():
+    global library
     state.mkdir(parents=True,exist_ok=True)
     lock=(state/'lock').open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -127,6 +130,9 @@ def main():
         b=prepare()
     if '--prepare' in sys.argv:detail('prepared');return
     setup(b)
+    if '--library' in sys.argv:
+        detail('library')
+        library=storage.activate(state,sys.argv[sys.argv.index('--library')+1])
     for p in [state/'gate/ecnu.sock',state/'bridge/desktop.sock']:
         if p.is_socket():p.unlink()
     archive=film_archive.serve(state)
@@ -150,7 +156,7 @@ def main():
                         found=re.search(r'http://127\.0\.0\.1:30791/\?token=([a-zA-Z0-9_.~-]+)',line)
                         if found and not ready:
                             ready=True
-                            send(port=front.server_address[1],launch=found.group(1),user=home.name)
+                            send(port=front.server_address[1],engineRoot=root,launch=found.group(1),user=home.name)
                         elif re.match(r'^\[(?:film-[\w-]+|openmontage|zhiying)\]',line) and not re.search(r'token|secret|cookie|key|http',line,re.I):
                             send(module=line[:120])
                         elif not ready and not re.search('token|secret|cookie|key|http|authorization',line,re.I):

@@ -2,19 +2,27 @@
 
 **在 DeepSeek Harness 的原生对话框里输入 `/film`，从文档或一句话开始制作视频。**
 
-Windows 桌面预览版 **0.1.5** · Film **1.3** · [MIT](LICENSE)
+桌面预览版 **0.1.6** · Film **1.3** · Windows x64 / Linux x64 / macOS（Intel、Apple Silicon）· [MIT](LICENSE)
 
 知映把 DeepSeek Harness 的原版前端和 OpenMontage 工作流接到同一个桌面窗口。桌面快捷方式为「DSH」，窗口沿用 DeepSeek Harness 名称和原版图标，隐藏顶部菜单栏但保留快捷键。本项目不修改两个上游项目的源码，不是上游或学校的官方客户端。
 
-> 这是源码仓库，不包含安装包、第三方运行环境、模型密钥、个人会话或校园启动素材。完整启动需要 Windows x64 和 WSL 2 Ubuntu，不能只运行 `npm install`。见 [构建与验证](BUILDING.md)。
+> 这是源码仓库，不包含安装包、第三方运行环境、模型密钥、个人会话或校园启动素材。不能只运行 `npm install`。见 [构建与验证](BUILDING.md)。
+
+## 安装与资料
+
+先结束制作并退出旧版。Windows 运行 Setup.exe（需要 WSL 2 Ubuntu），Linux x64 运行 `sh DSH-0.1.6-linux-x64.run`，macOS 解压后运行 `DSH-Install/Install.command`（需要 Docker Desktop 支持 linux/amd64，预览版尚未在 Mac 真机验证）。这些是本地构建方式，不是上游官方安装包。
+
+分别选择**软件目录**和**项目资料目录**。后者须为空目录或已有的 DSH 资料库，保存项目附件副本、脚本、分镜、素材和工作文件。受保护的成片另存于独立版本库，不会随项目目录迁移。不要直接选整个“文档”目录。运行环境、缓存、账户和会话不在项目库内。
+
+Windows / Linux 同一安装配置首次切换资料库时，复制旧库中缺少的 Film 项目并校验文件；原件不动，已有同名项目不会被覆盖或合并。不要删掉原库直到确认所需资料齐全。换电脑或跨系统不自动同步。
 
 ## 怎么用
 
-1. 打开会话，输入 `/film`。右侧会立即打开「视频制作」，不需要先发送。
+1. 在任一可用的 DSH 工作区打开会话，输入 `/film`。不用先切换到 `mon5`。右侧会立即打开「视频制作」，不需要先发送。
 2. 写下要求，可以添加图片、PDF 或 Office 附件。例如：
    > /film 根据附件做一段 60 秒的横屏讲解，面向第一次接触这个概念的同学。
 3. 在右侧选择文本模型、时长、画面宽高比和风格。默认自动选择主题与配色、开启推理、**无配音**。启用配音时先选语音模型，再选音色。
-4. 在侧栏点击「提交制作」。参数收起，侧栏显示制作过程及成片。按 `Ctrl+Shift+O` 打开项目目录。
+4. 在侧栏点击「提交制作」。参数收起，侧栏显示制作过程及成片。按 `Ctrl+Alt+O`（Mac 为 `Cmd+Option+O`）打开项目资料目录。Windows 和 Linux 可按 `Ctrl+Shift+O` 打开独立成片库；macOS 在侧栏下载归档版本。
 
 输入 `/film` 时，当前编辑框的原生发送和模型选择会被暂时禁用。提交前删除该命令，面板关闭，原生控件恢复。删除命令不是取消已提交任务的操作。
 
@@ -23,7 +31,7 @@ Windows 桌面预览版 **0.1.5** · Film **1.3** · [MIT](LICENSE)
 | 目录 | 职责 |
 | --- | --- |
 | [app](app) | Electron 主进程、桌面菜单、协议与预加载 |
-| [host](host) | 启动 WSL 工作区、DesktopBoot 握手、模型网关 |
+| [host](host) | 启动隔离运行环境、挂载项目库、DesktopBoot 握手、模型网关 |
 | [plugins/film-v1.3](plugins/film-v1.3) | 命令、参数面板、进度与预览、模型配置 |
 | [plugins/film-v1.2](plugins/film-v1.2) | Film 1.3 沿用的 1.2 执行插件 |
 | [plugins/dsh-openmontage](plugins/dsh-openmontage) | 调用外部 OpenMontage 工具的适配层 |
@@ -74,4 +82,4 @@ node --test tests/*.test.mjs
 1. 新项目 prepare 一次返回引擎指南、原生预检、流程清单和当前阶段约束。主产物保存时可附真实 review，校验成功后同步记录检查点；待审批时停止，不自动签署。
 2. 在原生脚本、分镜等前置阶段审批通过后，用 openmontage_draft 提交按镜头设计的配色、运动路径和标注。数字人声只复用已选云端模型已生成的匹配段落，缺失、超长或文本变化会阻止配音初稿。默认无配音。草图不是最终审片。
 3. HyperFrames 首次编排可传 fromRough（如 rough-v1.mp4），用 look（CSS）、detail1…N（各镜 SVG）、motion（GSAP）补充设计。其余画面、字幕、运动、配音和时序由插件还原为可编辑块；后续只传 revision 和局部改动。保留原有完整自由编排入口，不替换手写工程。
-4. 桌面 Host 与插件需一同更新。Host 在沙箱外独立保存版本，仅开放追加接口，把 film-library 只读挂入工作区；同内容重复提交去重，成片目录快捷键为 Ctrl+Shift+O。保护对象为已归档 MP4，不含项目里的可写素材、源文件和外部工具的临时文件。旧项目启动时保留原件并尝试归档，外部渲染后应立即用 openmontage_review 归档。不同版本可切换、下载，新版不会打断当前预览。
+4. 桌面 Host 与插件需一同更新。Host 在沙箱外独立保存版本，仅开放追加接口，Windows / Linux 将 film-library 只读挂入工作区，macOS 使用 Docker 独立持久卷，制片进程对已归档版本只有读取权限。同内容重复提交去重。保护对象为已归档 MP4，不含项目里的可写素材、源文件和外部工具的临时文件。旧项目启动时保留原件并尝试归档，外部渲染后应立即用 openmontage_review 归档。不同版本可切换、下载，新版不会打断当前预览。

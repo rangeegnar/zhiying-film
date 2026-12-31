@@ -54,11 +54,17 @@ def check_container(stream, size):
 
 
 class Library:
-    def __init__(self, state):
+    def __init__(self, state, *, volume=False):
         self.root = checked(state / 'film-library')
-        self.private = checked(state / 'film-incoming')
+        # On Docker Desktop the archive is a separate Linux volume. Keep
+        # incoming bytes on that filesystem for atomic hardlink publication.
+        self.volume = volume
+        self.private = checked(self.root / '.incoming' if volume else state / 'film-incoming')
         for d in (self.root, self.private):
             d.mkdir(mode=0o700, exist_ok=True)
+        if volume:
+            self.root.chmod(0o755)
+            self.private.chmod(0o700)
         self.lock = threading.Lock()
 
     def receive(self, stream):
@@ -76,6 +82,8 @@ class Library:
                 raise ValueError('insufficient space')
             dest = checked(self.root / project)
             dest.mkdir(mode=0o700, exist_ok=True)
+            if self.volume:
+                dest.chmod(0o755)
             # No partial video is visible on the read-only mount. The host creates
             # the inode; a writer cannot retain an editable hardlink or descriptor.
             with tempfile.NamedTemporaryFile(dir=self.private) as f:
@@ -104,6 +112,8 @@ class Library:
                             if hashlib.file_digest(old, 'sha256').hexdigest() == expected:
                                 return dict(name=item.name, reused=True)
                 name = f'{kind}-v{seq+1}.mp4'
+                if self.volume:
+                    os.fchmod(f.fileno(), 0o444)
                 os.fsync(f.fileno())
                 os.link(f.name, dest / name)  # atomic, fails on collision
                 fd = os.open(dest, os.O_DIRECTORY)
@@ -129,11 +139,11 @@ class Local(socketserver.UnixStreamServer):
         pass
 
 
-def serve(state):
-    path = state / 'gate/film.sock'
+def serve(state, *, volume=False, address=None):
+    path = Path(address) if address else state / 'gate/film.sock'
     if path.is_socket():
         path.unlink()
-    library = Library(state)
+    library = Library(state, volume=volume)
     server = Local(str(path), Receive)
     server.library = library
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -191,3 +201,12 @@ def import_previous(workspace, *, address=SOCKET):
             except (ValueError, OSError):
                 failed += 1
     return count, failed
+
+
+if __name__ == '__main__':
+    import sys
+    if sys.argv[1:] != ['--import-previous']:
+        raise SystemExit('expected --import-previous')
+    copied, failed = import_previous(Path.cwd())
+    if copied or failed:
+        print(f'[film-library] protected={copied} pending={failed}', file=sys.stderr)

@@ -1,11 +1,16 @@
 import {speak,voiceTool} from './cloud.js'
+import {createHash} from 'node:crypto'
+import {writeFile,realpath} from 'node:fs/promises'
+import {join} from 'node:path'
 // Session-scoped adapter for the existing local OpenMontage tool provider.
 // No changes to the native profile bundles or to the engine's Python workflow.
 import {slotReport,draftTracks} from './timing.js'
 import {AgentToolRegistry} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js'
 import {apply as collect} from '../../dsh-openmontage/index.js'
 export const name='film-engine'
-export const inject=['tools','agents']
+export const inject=['tools','agents','sandboxPolicy']
+const engineRoot=process.env.FILM_ENGINE_ROOT
+if(!engineRoot?.startsWith('/'))throw new Error('未配置 Film 引擎目录。')
 
 // Only server-generated settings belong here. Keep the brief and attachments in the user message.
 function directorPrompt({id,duration,format,voice}){
@@ -14,8 +19,11 @@ function directorPrompt({id,duration,format,voice}){
     : '本次不配音，不调用语音服务。让画面和短字幕独立讲清内容，给观众留足阅读时间。'
   return `你是 Film 的视频导演。用 OpenMontage 把本轮要求和附件做成观众能看懂的作品。目标是本地 MP4：${duration} 秒，${format}，30 fps。项目 ID：${id}。
 
+制片根目录为 ${engineRoot}，与对话工作区无关。工具返回的相对路径以制片根目录为准，文件操作用绝对路径；执行引擎命令时先切换到该目录。只在 ${engineRoot}/projects/${id} 内写入项目文件，不更改对话工作区。
+
 先出初稿，再做精修
 目标是提交后 3–5 分钟可看、10 分钟内完成精修及审片。时间是优化目标，不是停止条件。不能以减少镜头、弱化证据、绕过审批或降画质换速度。已提供的信息直接用，避免前期探索。已有初稿则只修改对应镜头。
+
 导演判断
 先确定观众看完应理解什么，围绕这一点取舍素材。开场用具体问题、现象或结果吸引注意；每个镜头推进一个意思，结尾用画面回应开场。技术内容优先演示过程、对比和因果，不逐页搬运文档。保留关键数字、单位和限定条件，核对原图，不编造数据。
 遵守指定主题和配色；自动模式按题材自由设计，不套固定模板。让同一对象在镜头间保持辨识度，用运动解释变化，用停顿突出重点。检查字幕、标注和主体是否互相遮挡。
@@ -64,7 +72,18 @@ export function apply(ctx){
         cfg.windows=result.scriptWindows
         delete result.scriptWindows
       }
-      if(op==='prepare'&&result)result.voice=cfg.speech?cfg.speech.model+' / '+cfg.speech.id:'无配音'
+      if(op==='prepare'&&result){
+        const dir=join(engineRoot,'projects',cfg.id)
+        if(result.project!=='projects/'+cfg.id || await realpath(dir)!==dir)throw Error('项目位置不匹配')
+        if(!cfg.releaseProject){
+          const owner=createHash('sha256').update(String(exec.agent.session.id)).digest('hex')
+          if(result.created)await writeFile(join(dir,'.film-session'),owner,{flag:'wx',mode:0o600})
+          // Scope only the newly prepared project, never the whole engine or library.
+          cfg.releaseProject=ctx.sandboxPolicy.registerWritableRoot(exec.agent.session,dir)
+        }
+        result.projectDir=dir
+        result.voice=cfg.speech?cfg.speech.model+' / '+cfg.speech.id:'无配音'
+      }
       if(['render','review','draft'].includes(op)&&result.video){
         const expected=cfg.format.split('×').map(Number)
         if(result.video.width!==expected[0]||result.video.height!==expected[1]){
@@ -83,6 +102,7 @@ export function apply(ctx){
     const cfg=live.get(agent)
     if(!cfg)return
     live.delete(agent)
+    cfg.releaseProject?.()
     cfg.releasePrompt()
     registry.set(agent,[])
     if(cfg.changed){

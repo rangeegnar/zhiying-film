@@ -7,6 +7,7 @@ b=start.prepare()
 cmd=start.command(b)[:-4]+['/bin/bash','-c',r'''
 set -e
 source ./.local-setup/env.sh
+export FILM_ENGINE_ROOT="$PWD"
 export PATH="/opt/run/node/bin:/opt/run/node_modules/.bin:$PATH"
 export PYTHONDONTWRITEBYTECODE=1
 .venv/bin/python -I -B /home/film/.dsh/local-plugins/dsh-openmontage/workflow.py prepare <<< '{}'

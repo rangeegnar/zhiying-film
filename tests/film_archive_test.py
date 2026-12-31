@@ -70,6 +70,23 @@ class Archive(unittest.TestCase):
         self.assertEqual(run(), (0, 0))
         self.assertEqual(original.read_bytes(), (self.store.root/'old/cut-v1.mp4').read_bytes())
 
+    def test_separate_archive_volume_is_read_only_to_other_uids(self):
+        server = archive.serve(self.root, volume=True)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        data = packet(b'v')
+        src = self.root / 'input.mp4'
+        src.write_bytes(data)
+        result = archive.submit(src, 'one', 'rough', address=server.server_address)
+        lib = server.library
+        dst = lib.root/'one'/result['name']
+        self.assertEqual(dst.read_bytes(), data)
+        self.assertEqual(dst.stat().st_mode & 0o777, 0o444)
+        self.assertEqual(lib.private.parent, lib.root)
+        self.assertEqual(lib.private.stat().st_mode & 0o777, 0o700)
+        for folder in [lib.root, dst.parent]:
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+
     def test_socket_commit_is_independent_of_editable_source(self):
         server = archive.serve(self.root)
         self.addCleanup(server.server_close)
