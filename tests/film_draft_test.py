@@ -30,6 +30,43 @@ class Draft(unittest.TestCase):
             self.assertIn(r'\move(0,25,260,25)',text)
             self.assertFalse(audio)
 
+    def test_paper_values_stay_together_in_draft_and_editable_captions(self):
+        from film_refine import build
+        sections,scenes,args=design()
+        for fmt,(w,_) in draft.SIZES.items():
+            args['format']=fmt
+            limit=int(w*1.65/(66 if w>=1800 else 52))
+            for value in ('98.75%', '12,345.67', '−1.23e-4', '+0.25‰', '42％', '2,000.5 %'):
+                with self.subTest(fmt=fmt,value=value):
+                    prefix='图'*(limit//2-1)
+                    sections[0]['text']=prefix+value+'仍需核对。'
+                    art,_=draft.instructions(sections,scenes,args)
+                    parts=[s.split(',',9)[9] for s in art.splitlines() if s.startswith('Dialogue: 64,')]
+                    self.assertEqual(parts,[prefix,value+'仍需核对。'])
+                    seed,_=build(sections,scenes,args)
+                    self.assertIn('>'+parts[1]+'</div>',seed['captions'])
+
+    def test_numeric_breaks_respect_time_limits_and_real_punctuation(self):
+        line='论文中的分类准确率达到98.75%。'
+        self.assertEqual(list(draft.captions(line,100,600,34)),[(100,600,line)])
+        parts=list(draft.captions('图'*14+'98.75%。',0,100,34))
+        self.assertEqual([s for _,_,s in parts],['图'*14,'98.75%。'])
+        parts=list(draft.captions('0.123456%。',0,100,9))
+        self.assertEqual(parts[0][2],'0.123456%')
+        parts=list(draft.captions('准确率达到98.75%，需要复核。',0,150,24))
+        self.assertEqual([s for _,_,s in parts],['准确率达到98.75%，','需要复核。'])
+        # A single oversized number or a tightly timed passage still needs
+        # bounded, contiguous cues, not a wider line or new approval timing.
+        for text,limit in [('1'*37,12),('甲乙丙丁戊1.25%己庚辛丁',12)]:
+            end=120 if len(text)>30 else 60
+            parts=list(draft.captions(text,0,end,limit))
+            self.assertEqual(''.join(s for a,b,s in parts),text)
+            self.assertTrue(all(b-a>=30 and s and len(s)<=limit for a,b,s in parts))
+            self.assertTrue(all(x[1]==y[0] for x,y in zip(parts,parts[1:])))
+            self.assertEqual((parts[0][0],parts[-1][1]),(0,end))
+        with self.assertRaisesRegex(ValueError,'字幕过密'):
+            list(draft.captions('1'*37,0,119,12))
+
     def test_figure_layout_reserves_captions_and_keeps_aspect(self):
         sections,scenes,args=design()
         shot=args['shots'][0]
@@ -228,6 +265,28 @@ class Draft(unittest.TestCase):
         text,audio=draft.instructions(sections,scenes,args)
         self.assertEqual(audio,[(0,'verified.mp3')])
         self.assertIn('0:00:03.20,Subs',text)
+
+    def test_mix_clocks_the_final_samples_after_delays_and_padding(self):
+        import tempfile
+        from unittest.mock import Mock
+        sections,scenes,args=design()
+        sections[0]['start_seconds']=.23
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            project=root/'projects/demo'
+            clip=project/'assets/audio'/('cloud-'+'1'*28+'.mp3')
+            clip.parent.mkdir(parents=True)
+            clip.touch()
+            args.update(needsAudio=True, tracks={'speech':dict(text=sections[0]['text'], seconds=1.0,
+                         file=clip.relative_to(root).as_posix())})
+            run=Mock()
+            draft.produce(project,sections,scenes,args,'ffmpeg',run,root/'out.mp4')
+            cmd=run.call_args.args[0]
+        graph=cmd[cmd.index('-filter_complex')+1]
+        self.assertIn('adelay=230:all=1',graph)
+        self.assertTrue(graph.endswith('apad=whole_dur=5,asettb=1/sr,asetpts=N[vo]'))
+        self.assertIn('-xerror',cmd)
+        self.assertNotIn('-shortest',cmd)
 
 
 if __name__=='__main__':

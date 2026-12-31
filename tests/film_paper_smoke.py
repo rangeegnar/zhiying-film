@@ -121,6 +121,18 @@ class Paper(unittest.TestCase):
             dict(label='label',move=[30,80,90,80],color='#ffee88')])
         return sections,scenes,dict(duration=5,format='1920×1080',shots=shots,needsAudio=False)
 
+    def review(self, target, args):
+        import workflow
+        # Use the same PATH tools as the encoder, without a desktop install.
+        run = workflow.run
+        def invoke(cmd, seconds=40):
+            return run([shutil.which(cmd[0].name), *cmd[1:]], seconds, self.root)
+        with patch.multiple(workflow, ROOT=self.root, BASE=self.p.parent, run=invoke):
+            result = workflow.inspect_video(args, self.p, target)
+        sheet = pdf.Pixmap(str(self.root/result['review_sheet']))
+        self.assertEqual((sheet.width, sheet.height), (1600, 900))
+        return result
+
     def test_draft_real_ffmpeg_mixed_shots(self):
         import film_draft
         sections,scenes,args = self.mixed()
@@ -136,6 +148,11 @@ class Paper(unittest.TestCase):
         self.assertGreater(red[0],200)
         self.assertGreater(min(blue[2],annotated[2]),230)
         self.assertLess(max(small+plain),65)
+        first = self.review(target, args)
+        self.assertTrue(first['technical_pass'])
+        again = self.review(target, dict(args, needsAudio=True))
+        self.assertIn('缺失音轨', again['issues'])
+        self.assertEqual(first['review_sheet'], again['review_sheet'])
         args['shots'][0]['figure']='../x'
         with self.assertRaises(ValueError):
             film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
@@ -334,6 +351,34 @@ class Paper(unittest.TestCase):
             assemble(self.p,dict(revision=result['revision'],figureIds=[key],blocks=blocks))
         self.assertEqual(target.read_bytes(),b'hand-edited')
 
+    def test_missing_mixer_timestamps_preserve_voice_slots_and_silence(self):
+        import film_draft
+        sections,scenes,args = self.mixed()
+        for s in sections:
+            s['start_seconds'] += .15
+        audio = self.p/'assets/audio'/('cloud-'+'1'*28+'.mp3')
+        audio.parent.mkdir()
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=r=48000:f=600:d=0.5',audio], check=True)
+        args.update(needsAudio=True, tracks={s['id']:dict(text=s['text'], seconds=.55,
+                    file=audio.relative_to(self.root).as_posix()) for s in sections})
+        target = self.root/'timing.mp4'
+        def run(cmd,timeout,cwd):
+            # Reproduce intermittent missing amix timestamps after the first
+            # clip without relying on FFmpeg thread scheduling in this test.
+            i = cmd.index('-filter_complex')+1
+            self.assertIn(',apad=',cmd[i])
+            cmd[i] = cmd[i].replace(',apad=', ",asetpts='if(gte(N,36000),NAN,PTS)',apad=", 1)
+            subprocess.run(cmd, cwd=cwd, timeout=timeout, check=True)
+        film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
+        data = subprocess.check_output(['ffmpeg','-v','error','-i',target,'-ac','1','-ar','48000','-f','s16le','-'])
+        pcm = memoryview(data).cast('h')
+        self.assertAlmostEqual(len(pcm)/48000, 5, delta=.04)
+        for i in range(5):
+            slot = pcm[i*48000:(i+1)*48000]
+            self.assertLess(max(map(abs,slot[:4800])), 100)
+            self.assertGreater(max(map(abs,slot[9600:28800])), 1000)
+            self.assertLess(max(map(abs,slot[33600:])), 100)
+
     def test_figure_inputs_keep_audio_stream_and_portrait_duration(self):
         import film_draft
         sections,scenes,args = self.mixed()
@@ -356,6 +401,10 @@ class Paper(unittest.TestCase):
         self.assertEqual((video['width'],video['height'],audio['codec_type']),(1080,1920,'audio'))
         for track in (video,audio):
             self.assertAlmostEqual(float(track['duration']),5,delta=.05)
+        result = self.review(target, args)
+        self.assertTrue(result['decode_ok'])
+        self.assertFalse(result['technical_pass'])
+        self.assertIn('音轨静音或音量过低', result['issues'])
 
 
 if __name__ == '__main__':

@@ -58,24 +58,56 @@ def clean(text):
     return ' '.join(str(text).split()).translate(str.maketrans({'{':'｛','}':'｝','\\':'＼'}))
 
 
+_STOPS = '，。！？；,.!?;'
+_CAPTION_UNIT = re.compile(
+    r'([+−-]?(?:\d+(?:[.,．]\d+)*|[.．]\d+)(?:[eE][+−-]?\d+)?(?: ?[%％‰])?)'
+    rf'([{_STOPS}]?)|.')
+
+
+def _caption_width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in 'WFA' else 1 for c in text)
+
+
+def _caption_units(line, limit):
+    # Keep a value with its ending punctuation when possible. Decimal points
+    # and thousands separators are not sentence boundaries.
+    for item in _CAPTION_UNIT.finditer(line):
+        if not item[1] or _caption_width(item[0]) <= limit:
+            yield item[0]
+        elif item[2] and _caption_width(item[1]) <= limit:
+            yield from item.groups()
+        else:
+            yield from item[0]
+
+
+def _caption_chunks(units, limit):
+    chunks, current, width = [], '', 0
+    for unit in units:
+        w = _caption_width(unit)
+        if current and (width+w > limit or (width >= limit*.42 and current[-1] in _STOPS)):
+            chunks.append(current.strip())
+            current, width = '', 0
+        if not current and unit == ' ':
+            continue
+        current += unit
+        width += w
+    if current:
+        chunks.append(current.strip())
+    return chunks
+
+
 def captions(text, begin, end, limit):
     line = clean(text)
     need(line, '脚本有空段落')
-    # Split by display width instead of counting UTF-8 bytes.
-    chunks, current, width = [], '', 0
-    for char in line:
-        w = 2 if unicodedata.east_asian_width(char) in 'WFA' else 1
-        if width+w > limit or (width >= limit*.42 and current[-1:] in '，。！？；,.!?;'):
-            chunks.append(current)
-            current, width = '', 0
-        current += char
-        width += w
-    if current:
-        chunks.append(current)
+    chunks = _caption_chunks(_caption_units(line, limit), limit)
+    if end-begin < 30*len(chunks):
+        # A forced break before a number must not invalidate a previously
+        # usable time slot. Fall back to character wrapping, never faster cues.
+        chunks = _caption_chunks(line, limit)
     need(end-begin >= 30*len(chunks), '字幕过密，请适当精简或调整该段节奏')
     for i, chunk in enumerate(chunks):
         yield (begin + round(i*(end-begin)/len(chunks)),
-               begin + round((i+1)*(end-begin)/len(chunks)), chunk.strip())
+               begin + round((i+1)*(end-begin)/len(chunks)), chunk)
 
 
 def path_data(value):
@@ -311,7 +343,10 @@ def produce(project, sections, scenes, args, ffmpeg, run, output):
         audio.append(f'[{i}:a]aresample=48000,adelay={start*10}:all=1[a{i}]')
     if clips:
         inputs=''.join(f'[a{i}]' for i in range(1,len(clips)+1))
-        audio.append(inputs+f'amix=inputs={len(clips)}:normalize=0,apad=whole_dur={duration}[vo]')
+        # amix can lose timestamps as short inputs end. At this point delays
+        # and padding are already PCM silence; clock the mix by sample count.
+        audio.append(inputs+f'amix=inputs={len(clips)}:normalize=0,apad=whole_dur={duration},'
+                     'asettb=1/sr,asetpts=N[vo]')
     if figures:
         video = _figure_inputs(cmd, scenes, args, figures, 1+len(clips))
         cmd += ['-filter_complex_threads','2','-filter_complex',';'.join(video+audio),'-map','[outv]']
