@@ -1,34 +1,41 @@
-// Derive a cue sheet only from verified durations. No rate changes or padding.
-export function voiceTiming(segments, target){
+export const voiceBatchSize=24
+export const voiceBatchRule=`每次最多 ${voiceBatchSize} 段，超出时按脚本顺序分批串行提交；全部段落核验后再进分镜。`
+
+// film_draft uses ceil(seconds*100) for each track, not for their sum.
+// Keep measured seconds intact; reserve whole ticks only for script planning.
+const requiredMs=seconds=>Math.ceil(seconds*100)*10
+
+export function voiceTiming(segments, target, onGrid=false){
   if(!segments.length || segments.some(s=>!Number.isFinite(s.seconds)||s.seconds<=0))return {}
   let ms=0
   const cues=segments.map(({id,seconds})=>{
     const startMs=ms
-    ms+=Math.round(seconds*1000)
-    return {id,startMs,endMs:ms}
+    const length=onGrid?requiredMs(seconds):Math.round(seconds*1000)
+    ms+=length
+    return {id,startMs,endMs:ms,...(onGrid?{minSlotMs:length}:{})}
   })
   return {timing:{cues,totalMs:ms,remainingMs:Math.round(target*1000)-ms,
-    note:'无间隔基准，剩余时间留给停顿和首尾。负值表示超长，需主动调整后复核，不裁掉语句。'}}
+    note:(onGrid?'按已确认脚本顺序逐段向上取整到 10ms；每段至少预留 minSlotMs。':'')+
+      '无间隔基准，剩余时间留给停顿和首尾。负值表示超长，需主动调整后复核，不裁掉语句。'}}
 }
 
 // Compare each cloud measurement with its own time slot. This is a report
 // only: the agent owns all text, retiming, revisions and review decisions.
-export function slotReport(segments, windows){
+export function slotReport(segments, windows, batch=segments){
   if(!Array.isArray(windows)||!windows.length)return {}
   const slots=new Map(windows.map(w=>[w.id,w]))
-  const seen=new Set(),conflicts=[]
+  const seen=new Set(batch.map(s=>s.id)),conflicts=[]
   for(const {id,seconds} of segments){
     const slot=slots.get(id)
-    seen.add(id)
     if(!slot){conflicts.push({id,reason:'unknown_id'});continue}
     if(!Number.isFinite(seconds)||seconds<=0)continue
-    const measuredMs=Math.ceil(seconds*100)*10
+    const measuredMs=requiredMs(seconds)
     const overMs=measuredMs-(slot.endMs-slot.startMs)
     if(overMs>0)conflicts.push({id,reason:'overrun',overMs,measuredMs,startMs:slot.startMs,endMs:slot.endMs})
   }
   const missing=[...slots.keys()].filter(k=>!seen.has(k))
   return {slotCheck:{conflicts,notMeasuredThisCall:missing,
-    note:'按最近保存的脚本分段检查，不代表审批。总时长有余量不等于每段均合适。未改动任何内容或时间。'}}
+    note:'按脚本分段检查，不代表审批。总时长有余量不等于每段均合适。未改动任何内容或时间。'}}
 }
 
 // Match the provider's per-segment contract. Its batch limit does not constrain
@@ -58,10 +65,22 @@ export function voiceScriptIssue({pipeline,voiceSlots:slots,duration}){
   }
 }
 
+function verifiedTracks(cfg){
+  const measured=[],pending=[]
+  for(const slot of cfg.voiceSlots){
+    const t=cfg.tracks?.[slot.id]
+    if(t?.file&&t.id===slot.id&&t.text===slot.text&&Number.isFinite(t.seconds)&&t.seconds>0)
+      measured.push(t)
+    else pending.push(slot.id)
+  }
+  return {measured,pending}
+}
+
 // The caller cannot author a measurement. Collect partial calls only within
 // one approved script and keep the cloud cache available for unchanged text.
 export async function measureVoice(cfg,params,signal,speak){
   const stamp=cfg.scriptStamp,slots=cfg.voiceSlots
+  if(params.segments.length>voiceBatchSize)throw Error(voiceBatchRule)
   if(cfg.pipeline==='animated-explainer'){
     if(!stamp||!slots?.length)throw Error('缺少已确认的脚本分段，不能配音。')
     for(const {id,text} of params.segments){
@@ -79,7 +98,16 @@ export async function measureVoice(cfg,params,signal,speak){
       delete cfg.tracks[seg.id]
       if(seg.file)cfg.tracks[seg.id]={...seg,text:params.segments[i].text.trim()}
     }
-    return {...out,...slotReport(out.segments,slots||cfg.windows)}
+    if(!slots)return {...out,...slotReport(out.segments,cfg.windows)}
+    const {measured,pending}=verifiedTracks(cfg)
+    const {slotCheck}=slotReport(measured,slots,out.segments)
+    slotCheck.pending=pending
+    // A per-call remaining time is misleading when only part of the approved
+    // script was requested. Do not expose it as a full cue sheet.
+    const reply={...out,slotCheck}
+    delete reply.timing
+    if(!out.blocked&&!pending.length)Object.assign(reply,voiceTiming(measured,cfg.duration,true))
+    return reply
   }finally{cfg.measuring=false}
 }
 
@@ -89,13 +117,9 @@ export function requireVoiceFit(cfg){
     throw Error('请先用 openmontage_voice 核验已确认脚本的全部分段。')
   const issue=voiceScriptIssue(cfg)
   if(issue)throw Error(issue)
-  const tracks=slots.map(s=>cfg.tracks?.[s.id])
-  const missing=slots.filter((s,i)=>{
-    const t=tracks[i]
-    return !t?.file||t.id!==s.id||t.text!==s.text||!Number.isFinite(t.seconds)||t.seconds<=0
-  })
-  if(missing.length)throw Error('分镜前请用 openmontage_voice 核验当前脚本：'+missing.map(s=>s.id).join('、'))
-  const {conflicts}=slotReport(tracks,slots).slotCheck
+  const {measured,pending}=verifiedTracks(cfg)
+  if(pending.length)throw Error('分镜前请用 openmontage_voice 核验当前脚本：'+pending.join('、'))
+  const {conflicts}=slotReport(measured,slots).slotCheck
   if(conflicts.length)throw Error('配音超时：'+conflicts.map(s=>s.id+' 超出 '+s.overMs+'ms').join('、')+
     '。请修订脚本或时码，重新审批后用 openmontage_voice 复核。')
 }
