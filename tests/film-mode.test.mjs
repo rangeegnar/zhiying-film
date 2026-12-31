@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
-import {resolveGate,modeRule,filmGuard,requireReceipts,recordReceipt} from '../plugins/film/dsh-film-engine/approval.js'
+import {resolveGate,modeRule,filmGuard,requireReceipts,recordReceipt,scriptRevision} from '../plugins/film/dsh-film-engine/approval.js'
 
 // Run the real sidebar components against a minimal session input rather than a second parser.
 function sidebar(initial){
@@ -101,6 +101,32 @@ test('native stage order and primary artifact route are run-scoped',()=>{
   assert.equal(call(),'script')
   assert.throws(()=>requireReceipts({...cfg,done:new Set()},'checkpoint',{stage:'script'}),/research/)
   assert.throws(()=>requireReceipts(cfg,'checkpoint',{stage:'publish'}))
+})
+
+test('only an owned measured script can be reviewed again before downstream approvals',async()=>{
+  const cfg={mode:'全自动制作',id:'qa',prepared:true,pipeline:'animated-explainer',
+    stages:{script:{primary:'script'},extra:{},scene_plan:{}},done:new Set(['script']),
+    voice:true,tracks:{segment:{}},scriptStamp:'prior'}
+  const result={saved:true,artifact:'script',revision:'new',checkpoint:{stage:'script',status:'revision_required'}}
+  const revise=(extra={})=>scriptRevision({...cfg,...extra},'script',result)
+  for(const bad of [{done:new Set()},{tracks:{}},{voice:false},{scriptStamp:null},{done:new Set(['script','extra'])}])
+    assert.equal(revise(bad),undefined)
+  assert.equal(scriptRevision(cfg,undefined,result),undefined)
+  assert.equal(scriptRevision(cfg,'scene_plan',result),undefined)
+  assert.equal(scriptRevision(cfg,'script',{...result,saved:false}),undefined)
+  const gate=revise()
+  const exec={signal:AbortSignal.timeout(2000),concludeTurn(){assert.fail()}}
+  const receipt=await resolveGate({},cfg,exec,gate,'QA',async(_,request)=>{
+    assert.equal(request.previous,'prior')
+    assert.equal(request.revision,'new')
+    assert.throws(()=>requireReceipts(cfg,'voice',{}))
+    return {stage:'script',status:'completed',written:true,scriptStamp:'next'}
+  })
+  assert.equal(receipt.scriptStamp,undefined)
+  assert.equal(cfg.scriptStamp,'next')
+  recordReceipt(cfg,'script',receipt)
+  assert.doesNotThrow(()=>requireReceipts(cfg,'voice',{}))
+  await assert.rejects(resolveGate({},cfg,exec,gate,'QA'),/不匹配/)
 })
 
 test('Film operations require their own entry checkpoint and its full prefix',()=>{

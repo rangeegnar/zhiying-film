@@ -1,6 +1,6 @@
 import {rememberGuide,reuseGuide} from './guides.js'
 import {speak,voiceTool} from './cloud.js'
-import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard} from './approval.js'
+import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard,scriptRevision} from './approval.js'
 import {createHash} from 'node:crypto'
 import {writeFile,realpath} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -17,7 +17,7 @@ if(!engineRoot?.startsWith('/'))throw new Error('未配置 Film 引擎目录。'
 // Only server-generated settings belong here. Keep the brief and attachments in the user message.
 function directorPrompt({id,duration,format,voice,mode}){
   const audio=voice
-    ? '脚本确认后，用 openmontage_voice 一次提交 project 和全部 segments。沿用指定音色，用 timing.cues 毫秒基准对齐画面与字幕，按 remainingMs 安排停顿，勿重复探测或盲目裁切；遇到 blocked 保留成功片段并说明阻塞，不循环重试。'
+    ? '脚本确认后，先用 openmontage_voice 一次提交 project 和全部 segments，再开始分镜。沿用指定音色，按 timing.cues 和 remainingMs 安排画面、字幕和停顿。逐段核对 slotCheck，超长时保留事实，自主修订脚本或时码，用 openmontage_patch 提交 revision、改动和新 review 重新确认脚本。确认后用全部新段落复核配音，原文未变自动复用。勿裁切；遇到 blocked 保留成功片段并说明阻塞，不循环重试。'
     : '本次不配音，不调用语音服务。让画面和短字幕独立讲清内容，给观众留足阅读时间。'
   return `你是 Film 的视频导演。用 OpenMontage 把本轮要求和附件做成观众能看懂的作品。目标是本地 MP4：${duration} 秒，${format}，30 fps。项目 ID：${id}。
 
@@ -29,7 +29,7 @@ DSH 的 approval policy（ask / never）只管工具权限，既不是制片授�
 按清单逐项完成研究、方案、脚本、分镜、素材、剪辑、合成和终审。每个检查点单独调用，不并行启动下一阶段。返回 completed 才推进；awaiting_human 立即停止，不能重试或绕过。阶段自审、技术检查、看图审片都不可省略。
 
 先出初稿，再做精修
-目标是提交后 3–5 分钟可看、10 分钟内完成精修及审片。时间是优化目标，不是停止条件。不能以减少镜头、弱化证据、绕过审批或降画质换速度。已提供的信息直接用，避免前期探索。已有初稿则只修改对应镜头。
+目标是提交后 8 分钟内可看、20 分钟内完成精修、审片及交付。超时继续，质量优先。不能以减少镜头、弱化证据、绕过审批或降画质换速度。已提供的信息直接用，避免前期探索。已有初稿则只修改对应镜头。
 
 导演判断
 先确定观众看完应理解什么，围绕这一点取舍素材。开场用具体问题、现象或结果吸引注意；每个镜头推进一个意思，结尾用画面回应开场。技术内容优先演示过程、对比和因果，不逐页搬运文档。保留关键数字、单位和限定条件，核对原图，不编造数据。
@@ -40,7 +40,7 @@ DSH 的 approval policy（ask / never）只管工具权限，既不是制片授�
 2. 优先使用 first_stage 和 checkpoint.next_stage。guide_loaded 表示本轮已完整读取 skill，沿用其全部要求。正文尚未取得或上下文丢失时调用 openmontage_stage(stage,guide=true) 补读。合并读取尚未掌握的必读材料，按需核实事实。已有材料不要重复检索，不遍历别的项目，不预读后期合成文档。桌面环境仅接通配置的模型网关，没有公网 DNS；不要 web_fetch、爬站或用 Bash 试连。优先使用用户提供的材料、可复核的演算和本地可信资料，不能把未访问的链接写成已核验的证据。缺少必要依据应明确提示，不得编造。不要搜索工具实现或扫描仓库。
 3. 每阶段按指南完成创作及自审，用精简中文填全规定字段，避免把长段落在各字段重复。先逐项核对 required_fields（[] 表示每个元素都必须具备），按 save_order 先保存辅助产物（提案先单独保存创作 decision_log，不重复写授权；proposal_packet.approval 一律只传 status=pending），主产物用 openmontage_save(project,artifact,data,review) 同步校验、保存、记录检查点。review 给出用户可读的实际成果和审查结论，不传 manual。不要用 Python 拼 JSON 或重复查询 schema。saved=false 时按 revision 用 openmontage_patch 只修出错字段。检查点单独失败只用 openmontage_checkpoint 补检查点。
 4. ${audio}
-5. 已确认 script 和 scene_plan 后，在允许制作预演的前提下，按 section 的 id、原文配音（仅启用时），随即用 openmontage_draft 一次提交所有镜头的原创建模。使用 symbols 定义本片可复用图形，图层用 use 引用；每镜 2–5 层，让主体清晰可见，用矢量轮廓、动作和短标注表现故事和因果，不能只做文字卡片。坐标使用目标分辨率，底部留 15% 字幕区。系统直接使用已审脚本与时码，不用重发。预演不更换最终渲染方案；若流程或素材要求不适合矢量预演，则用原定引擎先做完整可看版本。技术检查通过后即时展示并说明是初稿，不等待最终精修。
+5. 已确认 script 和 scene_plan 后，在允许制作预演的前提下，沿用已核验的配音（仅启用时），随即用 openmontage_draft 一次提交所有镜头的原创建模。使用 symbols 定义本片可复用图形，图层用 use 引用；每镜 2–5 层，让主体清晰可见，用矢量轮廓、动作和短标注表现故事和因果，不能只做文字卡片。坐标使用目标分辨率，底部留 15% 字幕区。系统直接使用已审脚本与时码，不用重发。预演不更换最终渲染方案；若流程或素材要求不适合矢量预演，则用原定引擎先做完整可看版本。技术检查通过后即时展示并说明是初稿，不等待最终精修。
 6. 保留初稿，按原定运行时完成精修。若采用 HyperFrames，首次 openmontage_assemble 设置 fromRough=初稿返回的文件名，复用全部底图、时轴、字幕和音轨，绝不重写整个 HTML。只给差异块：look 为新增 CSS，detail1…N 各为镜头内新增 SVG，motion 用全局 tl 添加 GSAP 动画（#s1 为首镜，#s1l1 为首层）。把设计预算用在本片独特的主体细节、画面层次、精确运镜和衔接，不能仅换色。后续只传 revision 和变更块。没有可复用初稿时使用原有分块编排。
 7. HyperFrames 编排完成后用 openmontage_preview 一次做 lint、validate 和多时点抽帧。同轮读齐拼图，核对所有告警、字幕、遮挡、运动与转场，局部问题看项目内对应原帧。跨工具要读的证据保存在项目 artifacts/ 内，不放 /tmp。只复查改动段和相邻转场，公共样式或全局时间轴有变化需全片复查。预览通过后用 openmontage_render；其他引擎输出到项目 renders/ 后用 openmontage_review。核对时长、尺寸、帧率和音轨，查看成片抽帧；需要额外细看时用 openmontage_review 的 focus 一次传入关键秒数，不手写多轮抽帧命令。检查黑帧、裁切、文字可读性和转场。发现问题先修相关镜头，再复核，不重做无关阶段。
 
@@ -103,9 +103,13 @@ export function apply(ctx){
         if(final&&(op==='checkpoint'||result.saved)){
           cp={stage:'compose',status:'awaiting_human',written:true}
         }
-        if(cp?.status==='awaiting_human'){
-          if(cp.written!==true)throw Error('此检查点已存在，不自动追认；请保留当前进度。')
-          cp=await resolveGate(ctx,cfg,exec,cp,args.review)
+        const revised=scriptRevision(cfg,target,result)
+        if(revised||cp?.status==='awaiting_human'){
+          if(!revised&&cp.written!==true)throw Error('此检查点已存在，不自动追认；请保留当前进度。')
+          cp=await resolveGate(ctx,cfg,exec,revised||cp,args.review)
+          if(revised)delete result.action
+          if(cp.stage==='script'&&cp.status==='completed'&&cfg.voice)
+            cp.action='分镜前先用 openmontage_voice 测量全部已确认段落，核对 slotCheck。超时须在分镜前用 patch 和新 review 复审脚本。'
           if(op!=='checkpoint'){
             result.checkpoint=cp
             if(cp.revision)result.revision=cp.revision

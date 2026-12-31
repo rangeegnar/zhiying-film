@@ -105,6 +105,43 @@ def compose(project, request, flow):
                 dict(source='film_local_delivery'))
 
 
+def reopen_script(project, request, manifest, path):
+    """Re-review the last gated script only, before any dependent checkpoint."""
+    order = get_stage_order(manifest)
+    require(request['stage'] == 'script' and request['pipeline'] == 'animated-explainer'
+            and stagekit.stage_contract(manifest)['script']['gated']
+            and manifest['stages'][order.index('script')]['produces'] == ['script'],
+            '仅支持单一脚本产物的审批阶段')
+    for name in order[order.index('script')+1:]:
+        require(not checked(project / ('checkpoint_' + name + '.json')).exists(),
+                '下游已有检查点，不覆盖上游审批')
+    if request['op'] == 'confirm':
+        return  # The normal manual gate checks the fresh pending stamp below.
+    require((request['mode'], request['op']) in (('auto','auto'), ('manual','inspect')),
+            '复审方式不符')
+    raw = read(path)
+    require(raw and digest(raw) == request['previous'], '脚本检查点已变化')
+    old = json.loads(raw)
+    validate_checkpoint(old)
+    auth = old.get('metadata', {}).get('film_approval', {})
+    require(old['stage'] == 'script' and old['project_id'] == project.name and
+            old['pipeline_type'] == request['pipeline'] and old['status'] == 'completed' and
+            old.get('human_approval_required') and old.get('human_approved') and
+            auth.get('mode') == request['mode'] and
+            auth.get('decision_id') == policy(project, request['mode'])['decision_id'] and
+            (request['mode'] == 'manual' or old['checkpoint_policy'] != 'manual_all'),
+            '旧版脚本未经本次流程确认')
+    review = request.get('review')
+    require(isinstance(review, str) and review.strip(), '请先自审修订稿')
+    script = artifact(project, 'script')
+    require(digest(read(project / 'artifacts/script.json')) == request['revision'] and
+            set(old['artifacts']) == {'script'} and old['artifacts']['script'] != script,
+            '待复审脚本版本不匹配')
+    # Native write_checkpoint archives the previous approval in project history.
+    write_stage(project, 'script', 'awaiting_human', {'script': script},
+                dict(old, review={'summary': review}), dict(source='film_script_revision'))
+
+
 def advance(project, request):
     mode, op = request['mode'], request['op']
     require(mode in MODES and op in ('init', 'inspect', 'confirm', 'auto'), '无效制作模式或操作')
@@ -125,6 +162,8 @@ def advance(project, request):
             raise ValueError(issue['reason'])
         require(not inherited or mode == 'manual', '上游要求人工确认')
     path = checked(project / ('checkpoint_' + stage + '.json'))
+    if 'previous' in request:
+        reopen_script(project, request, manifest, path)
     if stage == 'compose' and op != 'confirm':
         require(not path.exists(), '已有合成记录，不能重复确认')
         try:
@@ -155,6 +194,8 @@ def advance(project, request):
         validate_artifact('proposal_packet', docs['proposal_packet'])
     write_stage(project, stage, 'completed', docs, cp, dict(film_approval=auth))
     result = dict(written=True, stage=stage, status='completed', approval_source=auth['source'])
+    if stage == 'script':
+        result['scriptStamp'] = digest(read(path))
     if stage == 'proposal':
         data = encode(docs['proposal_packet'])
         write(project / 'artifacts' / 'proposal_packet.json', data)

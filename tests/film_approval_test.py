@@ -73,6 +73,40 @@ class FilmApproval(unittest.TestCase):
         self.assertEqual(cp['metadata']['film_approval']['mode'], mode)
         self.assertTrue(cp['human_approved'])
         self.assertTrue(cp['review']['summary'])
+        return result
+
+    def revise_before_scenes(self, mode, receipt):
+        path = self.p / 'checkpoint_script.json'
+        old = path.read_bytes()
+        args = dict(artifact='script', review='Timing QA',
+                    revision=self.a.digest((self.p/'artifacts/script.json').read_bytes()),
+                    changes=[dict(path='/title', value='QA revision')])
+        saved = self.a.stagekit.persist(Path(ROOT), self.p, args, True)
+        self.assertEqual(saved['checkpoint']['status'], 'revision_required')
+        self.assertEqual(old, path.read_bytes())
+        update = dict(review=args['review'], previous=receipt['scriptStamp'], revision=saved['revision'])
+        self.assertEqual(update['previous'], self.a.digest(old))
+        op = 'inspect' if mode == 'manual' else 'auto'
+        for bad in [dict(previous='other'),dict(revision='other'),dict(review=' ')]:
+            with self.assertRaises(ValueError):
+                self.call(mode, op, 'script', **(update | bad))
+            self.assertEqual(old, path.read_bytes())
+        if mode == 'manual':
+            pending = self.call(mode, op, 'script', **update)
+            self.assertEqual(json.loads(path.read_bytes())['status'], 'awaiting_human')
+            with self.assertRaises(ValueError):
+                self.call(mode, 'confirm', 'script', **update, stamp=update['previous'])
+            self.assertFalse(json.loads(path.read_bytes())['human_approved'])
+            result = self.call(mode, 'confirm', 'script', **update, stamp=pending['stamp'])
+        else:
+            result = self.call(mode, op, 'script', **update)
+        self.assertEqual(result['scriptStamp'], self.a.digest(path.read_bytes()))
+        self.assertNotEqual(update['previous'], result['scriptStamp'])
+        self.assertTrue(any(f.read_bytes() == old for f in (self.p/'history').glob('checkpoint_script_*.json')))
+        self.assertEqual(json.loads(path.read_bytes())['review']['summary'], args['review'])
+        self.assertFalse(self.a.stagekit.stale_reviews(self.p))
+        with self.assertRaises(ValueError):
+            self.call(mode, op, 'script', **update)
 
     def flow(self, mode):
         self.prepare(mode)
@@ -83,7 +117,9 @@ class FilmApproval(unittest.TestCase):
         for stage, name in [('script','script'),('scene_plan','scene_plan'),('assets','asset_manifest')]:
             result = self.save(name)
             self.assertEqual(result['checkpoint']['status'], 'awaiting_human')
-            self.complete(mode, stage)
+            receipt = self.complete(mode, stage)
+            if stage == 'script':
+                self.revise_before_scenes(mode, receipt)
         edits = dict(self.sample('edit_decisions'), render_runtime='remotion')
         self.assertEqual(self.save('edit_decisions', edits)['checkpoint']['status'], 'completed')
         report = self.sample('render_report')
@@ -122,6 +158,9 @@ class FilmApproval(unittest.TestCase):
             self.assertFalse(result['checkpoint']['written'])
             reads.assert_called_once_with(self.p.parent, self.p.name, stage)
         self.assertEqual([r['stage'] for r in self.a.stagekit.stale_reviews(self.p)], ['script', 'scene_plan'])
+        with self.assertRaisesRegex(ValueError, '下游'):
+            self.call('auto','auto','script', previous=self.a.digest(saved[self.p/'checkpoint_script.json']),
+                      revision=self.a.digest((self.p/'artifacts/script.json').read_bytes()))
         blocked = self.a.stagekit.checkpoint(self.p, dict(stage='edit', review='QA'))
         self.assertEqual((blocked['stage'], blocked['status']), ('script', 'revision_required'))
         self.assertEqual(saved, {p: p.read_bytes() for p in self.p.glob('checkpoint_*.json')})

@@ -66,12 +66,30 @@ export function recordReceipt(cfg,target,cp){
   cfg.done.add(cp.stage)
 }
 
+// Only a reviewed save of this run's measured script can start a new gate.
+// A stale notice from a downstream tool or a bare checkpoint is not a review.
+export function scriptRevision(cfg,target,result){
+  const cp=result?.checkpoint
+  if(target!=='script'||cp?.stage!==target||cp.status!=='revision_required'||
+     !result.saved||result.artifact!==target||!result.revision||!cfg.scriptStamp||
+     !cfg.done.has(target)||!cfg.voice||!Object.keys(cfg.tracks||{}).length)return
+  const order=Object.keys(cfg.stages)
+  if(order.slice(order.indexOf(target)+1).some(s=>cfg.done.has(s)))return
+  return {stage:target,revision:result.revision,previous:cfg.scriptStamp}
+}
+
 // A native user question is independent of DSH sandbox escalation (including "never").
 export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
   const stage=cp.stage
   modeRule(cfg.mode)
   if(cfg.stopped||cfg.waiting||!cfg.prepared||!Object.hasOwn(labels,stage))throw Error('当前项目不能确认此阶段')
   const request={stage,review,movie:cfg.movie}
+  if(cp.previous){
+    if(stage!=='script'||cp.previous!==cfg.scriptStamp||!cp.revision||!cfg.done.delete(stage))
+      throw Error('本次脚本复审回执不匹配')
+    Object.assign(request,{previous:cp.previous,revision:cp.revision})
+    cfg.scriptStamp=null
+  }
   const pause=action=>{
     cfg.stopped=true
     exec.concludeTurn()
@@ -85,9 +103,9 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
       if(inspected.written===false)return inspected
       const {stamp,summary}=inspected
       exec.signal.throwIfAborted()
-      const id=cfg.id+'-'+stage
+      const id=cfg.id+'-'+stage+(cp.previous?'-'+stamp.slice(0,16):'')
       const answer=await ctx.userQuestions.ask({agent:exec.agent,signal:exec.signal,questions:[{
-        id,header:'Film · '+labels[stage],question:'确认「'+labels[stage]+'」并继续？',
+        id,header:'Film · '+labels[stage],question:cp.previous?'确认修订后的脚本并继续？':'确认「'+labels[stage]+'」并继续？',
         detail:summary,options:[{label:accept},{label:reject}],
       }]})
       exec.signal.throwIfAborted()
@@ -100,6 +118,10 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
     }
     if(result?.written===false&&stage==='compose')return result
     if(result?.stage!==stage||result.status!=='completed')throw Error('未能核实本阶段审批结果')
+    if(stage==='script'){
+      cfg.scriptStamp=result.scriptStamp
+      delete result.scriptStamp
+    }
     return result
   }catch(err){
     exec.signal.throwIfAborted()
