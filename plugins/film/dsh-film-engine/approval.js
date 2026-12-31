@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
+import {requireVoiceFit,voiceScriptIssue} from './timing.js'
 
 const adapter=fileURLToPath(new URL('./approval.py',import.meta.url))
 const labels={research:'研究',proposal:'视觉方案',script:'脚本',scene_plan:'分镜',assets:'素材',edit:'剪辑',compose:'成片终审'}
@@ -57,6 +58,7 @@ export function requireReceipts(cfg,op,args){
   for(const name of order.slice(0,order.indexOf(target)+(entry?1:0))){
     if(!cfg.done.has(name))throw Error('请先通过 Film 完成 '+name+' 及其前置阶段。')
   }
+  if(target==='scene_plan'&&cfg.voice)requireVoiceFit(cfg)
   return entry?undefined:target
 }
 
@@ -66,12 +68,36 @@ export function recordReceipt(cfg,target,cp){
   cfg.done.add(cp.stage)
 }
 
+// A structurally unmeasurable approved script must be repairable even if the
+// provider could not produce a single track. A valid one still needs evidence.
+// A stale notice from a downstream tool or a bare checkpoint is not a review.
+export function scriptRevision(cfg,target,result){
+  const cp=result?.checkpoint
+  if(target!=='script'||cp?.stage!==target||cp.status!=='revision_required'||
+     !result.saved||result.artifact!==target||!result.revision||!cfg.scriptStamp||
+     !cfg.done.has(target)||!cfg.voice||(!Object.keys(cfg.tracks||{}).length&&!voiceScriptIssue(cfg)))return
+  const order=Object.keys(cfg.stages)
+  if(order.slice(order.indexOf(target)+1).some(s=>cfg.done.has(s)))return
+  return {stage:target,revision:result.revision,previous:cfg.scriptStamp}
+}
+
 // A native user question is independent of DSH sandbox escalation (including "never").
 export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
   const stage=cp.stage
   modeRule(cfg.mode)
   if(cfg.stopped||cfg.waiting||!cfg.prepared||!Object.hasOwn(labels,stage))throw Error('当前项目不能确认此阶段')
   const request={stage,review,movie:cfg.movie}
+  if(stage==='script'&&cfg.voice)request.voice=true
+  if(stage==='scene_plan'&&cfg.voice&&cfg.pipeline==='animated-explainer'){
+    requireVoiceFit(cfg)
+    request.scriptStamp=cfg.scriptStamp
+  }
+  if(cp.previous){
+    if(stage!=='script'||cp.previous!==cfg.scriptStamp||!cp.revision||!cfg.done.delete(stage))
+      throw Error('本次脚本复审回执不匹配')
+    Object.assign(request,{previous:cp.previous,revision:cp.revision})
+    cfg.scriptStamp=null
+  }
   const pause=action=>{
     cfg.stopped=true
     exec.concludeTurn()
@@ -85,9 +111,9 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
       if(inspected.written===false)return inspected
       const {stamp,summary}=inspected
       exec.signal.throwIfAborted()
-      const id=cfg.id+'-'+stage
+      const id=cfg.id+'-'+stage+(cp.previous?'-'+stamp.slice(0,16):'')
       const answer=await ctx.userQuestions.ask({agent:exec.agent,signal:exec.signal,questions:[{
-        id,header:'Film · '+labels[stage],question:'确认「'+labels[stage]+'」并继续？',
+        id,header:'Film · '+labels[stage],question:cp.previous?'确认修订后的脚本并继续？':'确认「'+labels[stage]+'」并继续？',
         detail:summary,options:[{label:accept},{label:reject}],
       }]})
       exec.signal.throwIfAborted()
@@ -100,6 +126,14 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
     }
     if(result?.written===false&&stage==='compose')return result
     if(result?.stage!==stage||result.status!=='completed')throw Error('未能核实本阶段审批结果')
+    if(stage==='script'){
+      cfg.scriptStamp=result.scriptStamp
+      cfg.voiceSlots=result.voiceSlots
+      // Do not carry measurements across approvals. The provider's MP3 cache stays intact.
+      delete cfg.tracks
+      delete result.voiceSlots
+      delete result.scriptStamp
+    }
     return result
   }catch(err){
     exec.signal.throwIfAborted()

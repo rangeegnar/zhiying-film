@@ -1,6 +1,6 @@
 // The only audio bytes accepted here come from the selected cloud provider.
 // Local ffprobe validates the returned file; there is no on-device voice engine.
-import {voiceTiming} from './timing.js'
+import {voiceTiming,validVoiceSegment} from './timing.js'
 import {defineTool} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/index.js'
 import {mkdir,realpath,writeFile,rename,unlink,stat} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
@@ -28,7 +28,7 @@ export async function speak(cfg,args,signal){
   const seen=new Set(),queue=new Map(),jobs=[]
   for(const s of seq){
     const text=typeof s.text==='string'?s.text.trim():''
-    if(typeof s.id!=='string'||!/^[A-Za-z0-9_-]{1,42}$/.test(s.id)||seen.has(s.id)||!text||text.length>1500)throw Error('请检查配音段落 ID 和字数。')
+    if(!validVoiceSegment(s)||seen.has(s.id))throw Error('请检查配音段落 ID 和字数。')
     seen.add(s.id)
     const key=createHash('sha256').update(JSON.stringify([route.provider,route.model,route.id,text,s.retake?randomUUID():''])).digest('hex').slice(0,28)
     queue.set(key,text);jobs.push({id:s.id,key})
