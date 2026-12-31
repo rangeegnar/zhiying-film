@@ -6,7 +6,7 @@ import {writeFile,realpath} from 'node:fs/promises'
 import {join,isAbsolute} from 'node:path'
 // Session-scoped adapter for the existing local OpenMontage tool provider.
 // No changes to the native profile bundles or to the engine's Python workflow.
-import {measureVoice,draftTracks,voiceScriptIssue} from './timing.js'
+import {measureVoice,draftTracks,voiceScriptIssue,voiceBatchRule} from './timing.js'
 import {AgentToolRegistry} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js'
 import {apply as collect} from '../../dsh-openmontage/index.js'
 export const name='film-engine'
@@ -17,7 +17,7 @@ if(!engineRoot||!isAbsolute(engineRoot))throw new Error('未配置 Film 引擎�
 // Only server-generated settings belong here. Keep the brief and attachments in the user message.
 function directorPrompt({id,duration,format,voice,mode}){
   const audio=voice
-    ? '脚本确认后，先用 openmontage_voice 一次提交 project 和全部 segments，再开始分镜。沿用指定音色，按 timing.cues 和 remainingMs 安排画面、字幕和停顿。逐段核对 slotCheck，超长时保留事实，自主修订脚本或时码，用 openmontage_patch 提交 revision、改动和新 review 重新确认脚本。确认后用全部新段落复核配音，原文未变自动复用。勿裁切；遇到 blocked 保留成功片段并说明阻塞，不循环重试。'
+    ? '脚本确认后，先用 openmontage_voice 提交 project 和 segments。'+voiceBatchRule+'沿用指定音色，核对 slotCheck.pending 和 conflicts。按全片 timing.cues 的 minSlotMs 逐段留足时间，时段不得重叠或超过目标片长；剩余时间用于停顿。超长时保留事实，自主修订脚本或时码，用 openmontage_patch 提交 revision、改动和新 review 重新确认脚本。确认后复核全部段落，原文未变自动复用。勿裁切；遇到 blocked 保留成功片段并说明阻塞，不循环重试。'
     : '本次不配音，不调用语音服务。让画面和短字幕独立讲清内容，给观众留足阅读时间。'
   return `你是 Film 的视频导演。用 OpenMontage 把本轮要求和附件做成观众能看懂的作品。目标是本地 MP4：${duration} 秒，${format}，30 fps。项目 ID：${id}。
 
@@ -103,7 +103,7 @@ export function apply(ctx){
           cp=await resolveGate(ctx,cfg,exec,revised||cp,args.review)
           if(revised)delete result.action
           if(cp.stage==='script'&&cp.status==='completed'&&cfg.voice)
-            cp.action=voiceScriptIssue(cfg)||'分镜前先用 openmontage_voice 测量全部已确认段落，核对 slotCheck。超时须在分镜前用 patch 和新 review 复审脚本。'
+            cp.action=voiceScriptIssue(cfg)||'先用 openmontage_voice 测量已确认段落。'+voiceBatchRule+'核对 slotCheck，超时须在分镜前用 patch 和新 review 复审脚本。'
           if(op!=='checkpoint'){
             result.checkpoint=cp
             if(cp.revision)result.revision=cp.revision

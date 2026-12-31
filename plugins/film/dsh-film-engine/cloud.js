@@ -1,6 +1,6 @@
 // The only audio bytes accepted here come from the selected cloud provider.
 // Local ffprobe validates the returned file; there is no on-device voice engine.
-import {voiceTiming,validVoiceSegment} from './timing.js'
+import {voiceTiming,validVoiceSegment,voiceBatchSize,voiceBatchRule} from './timing.js'
 import {defineTool} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/index.js'
 import {mkdir,realpath,writeFile,rename,unlink,stat} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
@@ -9,7 +9,7 @@ import {promisify} from 'node:util'
 import {join,relative} from 'node:path'
 const run=promisify(execFile),root=process.env.FILM_ENGINE_ROOT
 export function voiceTool(){
-  return defineTool({name:'openmontage_voice',description:'按本次用户已选定的云端音色，为确认的脚本合成 MP3。一次传入全部段落；音色不可由工具更换。blocked 时停止，不自动重试。',timeoutMs:190000,
+  return defineTool({name:'openmontage_voice',description:'按本次用户已选定的云端音色，为确认的脚本合成 MP3。'+voiceBatchRule+'音色不可由工具更换。blocked 时停止，不自动重试。',timeoutMs:190000,
     parameters:{project:{type:'string',required:true},segments:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
       id:{type:'string',required:true},text:{type:'string',required:true},retake:{type:'boolean'}}}}},
     output:{schema:{type:'json'},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},
@@ -24,7 +24,7 @@ async function verify(path,signal){
 }
 export async function speak(cfg,args,signal){
   const route=cfg.speech,seq=args.segments
-  if(!route||!/^film-[0-9a-f]{12}$/.test(cfg.id)||!Array.isArray(seq)||!seq.length||seq.length>24)throw Error('配音未启用或段落数量无效')
+  if(!route||!/^film-[0-9a-f]{12}$/.test(cfg.id)||!Array.isArray(seq)||!seq.length||seq.length>voiceBatchSize)throw Error('配音未启用或段落数量无效')
   const seen=new Set(),queue=new Map(),jobs=[]
   for(const s of seq){
     const text=typeof s.text==='string'?s.text.trim():''
@@ -71,5 +71,5 @@ export async function speak(cfg,args,signal){
   }
   await Promise.all([worker(),worker()])
   const segments=jobs.map(({id,key})=>({id,...(results.get(key)||{status:'skipped'})}))
-  return {blocked,unique:queue.size,segments,...(blocked?{}:voiceTiming(segments,cfg.duration))}
+  return {blocked,unique:queue.size,segments,...(blocked||cfg.voiceSlots?{}:voiceTiming(segments,cfg.duration))}
 }

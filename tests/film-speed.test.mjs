@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {rememberGuide,reuseGuide} from '../plugins/film/dsh-film-engine/guides.js'
-import {voiceTiming,slotReport,draftTracks} from '../plugins/film/dsh-film-engine/timing.js'
+import {voiceTiming,slotReport,draftTracks,measureVoice,requireVoiceFit} from '../plugins/film/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
 import {filmTextChoice} from '../plugins/film/dsh-film-command/saved.js'
 
@@ -38,6 +38,71 @@ test('measured timings keep every cue, including repeated audio, and expose over
   assert.equal(timing.remainingMs,-102)
   assert.deepEqual(timing.cues[1],{id:'b',startMs:551,endMs:1102})
   assert.deepEqual(voiceTiming([a,{id:'c'}],10),{})
+})
+
+test('approved narration cues reserve whole centiseconds without changing measured audio',async()=>{
+  const slot={id:'a',text:'fixture',startMs:0,endMs:1500}
+  const cfg={pipeline:'animated-explainer',duration:5,scriptStamp:'stamp',
+    voiceSlots:[slot,{...slot,id:'b',startMs:1500,endMs:5000}]}
+  const results=Object.freeze([Object.freeze({id:'b',seconds:2.616,file:'b.mp3'}),
+    Object.freeze({id:'a',seconds:1.504,file:'a.mp3'})])
+  const reply=await measureVoice(cfg,{segments:[cfg.voiceSlots[1],slot]},undefined,
+    async()=>({segments:results,...voiceTiming(results,5)}))
+  assert.equal(reply.segments[1].seconds,1.504)
+  assert.deepEqual(reply.timing.cues,[
+    {id:'a',startMs:0,endMs:1510,minSlotMs:1510},
+    {id:'b',startMs:1510,endMs:4130,minSlotMs:2620}])
+  assert.equal(reply.timing.remainingMs,870)
+  assert.equal(reply.slotCheck.conflicts[0].overMs,10)
+  assert.throws(()=>requireVoiceFit(cfg),/10ms/)
+  assert.equal(cfg.voiceSlots[1].startMs,1500)
+})
+
+test('voice batches never report a partial timeline as the whole script',async()=>{
+  const slots=Array.from({length:25},(_,i)=>({id:'v'+i,text:'fixture',startMs:i*2000,endMs:i*2000+2000}))
+  const cfg={voiceSlots:slots,pipeline:'animated-explainer',duration:50,scriptStamp:'current'}
+  let calls=0
+  const measure=(batch,seconds,blocked=false)=>measureVoice(cfg,{segments:batch},undefined,async()=>{
+    calls++
+    const segments=batch.map(({id})=>blocked?{id,status:'failed'}:{id,seconds,file:id+'.mp3',status:'cached'})
+    return {segments,blocked,...voiceTiming(segments,50)}
+  })
+  await assert.rejects(measure(slots,1),/24/)
+  assert.equal(calls,0)
+  const last=await measure(slots.slice(-1),2.001)
+  assert.equal(last.timing,undefined)
+  assert.deepEqual(last.slotCheck.pending,slots.slice(0,24).map(s=>s.id))
+  assert.throws(()=>requireVoiceFit(cfg),/openmontage_voice/)
+  const full=await measure(slots.slice(0,24),1.999)
+  assert.deepEqual(full.slotCheck.pending,[])
+  assert.deepEqual(full.slotCheck.notMeasuredThisCall,['v24'])
+  assert.equal(full.timing.cues.length,25)
+  assert.equal(full.timing.remainingMs,-10)
+  assert.equal(full.slotCheck.conflicts[0].id,'v24')
+  assert.throws(()=>requireVoiceFit(cfg),/10ms/)
+  const repaired=await measure(slots.slice(-1),2)
+  assert.equal(repaired.timing.remainingMs,0)
+  assert.doesNotThrow(()=>requireVoiceFit(cfg))
+  const failed=await measure([slots[2]],0,true)
+  assert.deepEqual(failed.slotCheck.pending,['v2'])
+  assert.equal(failed.timing,undefined)
+  assert.throws(()=>requireVoiceFit(cfg),/v2/)
+})
+
+test('64 approved segments fit three serial batches without losing earlier overruns or claims',async()=>{
+  const slots=Array.from({length:64},(_,i)=>({id:'p'+i,text:'same',startMs:i*1000,endMs:i*1000+1000}))
+  const cfg={voiceSlots:slots,pipeline:'animated-explainer',duration:64,scriptStamp:'first'}
+  let reply
+  for(const start of [0,24,48]){
+    const segments=slots.slice(start,start+24)
+    reply=await measureVoice(cfg,{segments},undefined,async()=>({segments:segments.map(({id})=>
+      ({id,file:'shared.mp3',seconds:id==='p1'?1.001:0.999,status:'cached'}))}))
+    assert.equal(reply.slotCheck.pending.length,Math.max(0,64-(start+24)))
+    assert.deepEqual(reply.slotCheck.conflicts.map(c=>c.id),['p1'])
+  }
+  assert.equal(reply.timing.totalMs,64010)
+  assert.equal(reply.timing.cues.length,64)
+  assert.throws(()=>requireVoiceFit(cfg),/p1/)
 })
 
 test('trace separates draft validation, successful field patches and visual review',()=>{
