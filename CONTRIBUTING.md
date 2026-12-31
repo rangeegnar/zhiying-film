@@ -16,11 +16,14 @@ python3 -m venv .venv
 
 ## 可信本机验收
 
+原生预览按 [启动表](README.md#从源码启动) 分别追加 `--doctor`、`--smoke` 和 `--verify`。后两者使用临时目录，只有界面验证需要图形会话，合成附件由脚本生成。不要用真实模型验证引导程序。原生入口、依赖或安装包改动需在相应 OS 核对安装、握手和归档拒写，报告平台、测试范围及跳过原因。下方手工装配方式适用于旧运行时。
+
 只对已审查的代码执行下列命令，不能把 fork 的工作流交给带个人数据或密钥的机器。依赖按 [BUILDING.md](BUILDING.md) 准备；使用公开配置。不要把运行时、日常会话截图或完整日志上传到 PR。
 
 1. **完整测试**：设置 `FILM_TEST_ROOT` 指向已安装依赖并包含测试样本的 OpenMontage 源码根，在 Linux / WSL 执行 `"$FILM_TEST_ROOT/.venv/bin/python" -IB tools/check_offline.py --full`。需要 PyYAML 和 jsonschema。缺失根目录或仍有跳过均失败。
 2. **桌面 Host 和引擎**：准备好本地 runtime、engine、montage 和前端，执行 `python3 -IB tools/prepare.py`，再执行 `python3 -IB tools/qa_runtime.py --runs 3`。临时 HOME 首次解包一次，复用 smoke.py 和 engine-test.py；检查 HTTP 握手、注入清单及非空流程和风格。仅用 --test 网关。结果在 `checks/runtime.json`。缺运行时视为未验收，不是成功。
-3. **Windows 界面**：在已构建的源码根目录，清除 `FILM_TEST_LIBRARY`，运行 `.\cache\electron\electron.exe app --verify-zhiying`。该参数只适用于开发版 Electron；由 app 进入隐藏测试窗口并调用 tools/verify.cjs。检查本次 `checks/ui.log` 最后一行是 `PASS VERIFY`，确认 /film 开关、参数、模式切换、模型与音色选择；没有两份合成附件时不得宣称附件已验证。测试不提交视频。不要把真实记录放进 QA 目录。
+3. **Windows 界面**：在已构建的源码根目录，清除 `FILM_TEST_LIBRARY`，原生运行 `.\start.cmd --verify`；旧版 WSL 入口为 `.\cache\electron\electron.exe app --film-wsl --verify-zhiying`。检查本次 `checks/ui.log` 最后一行是 `PASS VERIFY`，确认 /film 开关、参数、模式切换、模型与音色选择；没有两份合成附件时不得宣称附件已验证。测试不提交视频。不要把真实记录放进 QA 目录。
+4. **修改预览**：`node --test tests/film-preview.test.mjs` 覆盖工作预览与正式归档的区分、改写同名文件、延迟封装和播放器选择。手动验收使用合成测试项目，保留 V1、V2 并写入 `hyperframes/render-v3.mp4`，确认工作预览出现且不显示终审通过；待 Film 正式归档后检查新版、旧版和下载。
 
 ## UI 变更必须同步 README 截图
 

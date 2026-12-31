@@ -1,6 +1,7 @@
 """Content-checked downloads. No remote script execution or unverified mirror."""
 from pathlib import Path
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -27,7 +28,7 @@ def fetch(path, url, expected, *, windows=False):
     if part.is_symlink():
         raise ValueError(f'Refusing linked partial file: {part}')
     curl, out = 'curl', str(part)
-    if windows and shutil.which('curl.exe') and shutil.which('wslpath'):
+    if os.name != 'nt' and windows and shutil.which('curl.exe') and shutil.which('wslpath'):
         curl = 'curl.exe'
         out = subprocess.check_output(['wslpath', '-w', str(part)], text=True).strip()
     cmd = [curl, '-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https',

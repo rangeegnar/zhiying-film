@@ -132,7 +132,7 @@ def stage_info(root, manifest, name, artifact=None, guide=False):
         path = root / 'skills' / (skill + '.md')
         if not path.resolve().is_relative_to((root / 'skills').resolve()):
             raise ValueError('无效技能路径')
-        result['skill'] = str(path.relative_to(root))
+        result['skill'] = path.relative_to(root).as_posix()
         if guide:
             result['guide'] = path.read_text(encoding='utf8')
     if artifact:

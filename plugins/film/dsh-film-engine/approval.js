@@ -18,8 +18,8 @@ function worker(cfg,params,signal){
   signal.throwIfAborted()
   return new Promise((resolve,reject)=>{
     const root=process.env.FILM_ENGINE_ROOT
-    const child=execFile(join(root,'.venv/bin/python'),['-I','-B',adapter],
-      {cwd:root,signal,timeout:30000,maxBuffer:1024*1024},(error,stdout)=>{
+    const child=execFile(process.env.FILM_PYTHON||join(root,'.venv/bin/python'),['-I','-B','-X','utf8',adapter],
+      {cwd:root,signal,windowsHide:true,timeout:30000,maxBuffer:1024*1024},(error,stdout)=>{
         if(error)return reject(Error('Film 检查点服务暂不可用'))
         let value
         try{value=JSON.parse(stdout)}catch{return reject(Error('检查点服务返回异常'))}

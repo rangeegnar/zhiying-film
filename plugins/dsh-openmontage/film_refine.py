@@ -2,6 +2,7 @@
 from html import escape
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
@@ -157,7 +158,7 @@ def install(project,request,args,sections,scenes,bin_dir):
         changed[key]=block
     need(changed,'请补充本片独有的精修内容')
     # Use the exact GSAP runtime shipped with the installed HyperFrames CLI.
-    cli=(bin_dir/'hyperframes').resolve()
+    cli=Path(os.environ.get('FILM_HYPERFRAMES',bin_dir/'hyperframes')).resolve()
     candidates=[p/'dist/vendor/npm' for p in cli.parents if p.name=='hyperframes']
     vendors=sorted(p for base in candidates for p in base.glob('gsap@*/dist/gsap.min.js'))
     need(vendors,'未发现本地 HyperFrames 依赖，请使用常规编排')

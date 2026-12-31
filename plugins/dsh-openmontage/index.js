@@ -1,12 +1,12 @@
 import { defineTool } from "/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/index.js"
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { join, isAbsolute } from 'node:path'
 
 export const name = 'openmontage-local'
 export const inject = ['tools']
 const root = process.env.FILM_ENGINE_ROOT
-if(!root?.startsWith('/'))throw new Error('未配置 OpenMontage 引擎目录。')
+if(!root || !isAbsolute(root))throw new Error('未配置 OpenMontage 引擎目录。')
 const runner = fileURLToPath(new URL('workflow.py', import.meta.url))
 const project = {type:'string',required:true,description:'独立项目 ID，英文小写、数字和短横线，如 raft-study-01。新任务用新 ID。'}
 const mp4 = {type:'string',description:'审片传成片库实际文件名（如 cut-v2.mp4），外部引擎传 renders/ 下工作文件名。渲染自动编号，以返回的 file 为准。'}
@@ -79,11 +79,19 @@ function run(op,args,signal) {
   signal?.throwIfAborted()
   return new Promise((resolve,reject)=>{
     let out='',err='',cancelled=false,timeout=false,forced
-    const child=spawn(join(root,'.venv/bin/python'),['-I','-B',runner,op],{
-      cwd:root,stdio:['pipe','pipe','pipe'],detached:true,
+    const windows=process.platform==='win32'
+    const child=spawn(process.env.FILM_PYTHON||join(root,'.venv/bin/python'),['-I','-B','-X','utf8',runner,op],{
+      cwd:root,stdio:['pipe','pipe','pipe'],detached:!windows,windowsHide:true,
       env:{...process.env,OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'2',PYTHONDONTWRITEBYTECODE:'1',npm_config_offline:'true'}
     })
-    function kill(sig){if(child.pid)try{process.kill(-child.pid,sig)}catch{}}
+    function kill(sig){
+      if(!child.pid||child.exitCode!==null)return
+      if(windows){
+        const killer=spawn(join(process.env.SystemRoot,'System32','taskkill.exe'),['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'})
+        killer.once('error',()=>child.kill())
+        killer.once('exit',code=>{if(code)child.kill()})
+      }else try{process.kill(-child.pid,sig)}catch{}
+    }
     function stop(){kill('SIGTERM');forced=setTimeout(()=>kill('SIGKILL'),1500);forced.unref()}
     function cancel(){cancelled=true;stop()}
     const timer=setTimeout(()=>{timeout=true;stop()},['render','draft'].includes(op)?840000:op==='preview'?300000:180000)

@@ -22,6 +22,14 @@ function configured(product,qa,packaged){
   }catch{throw Error('无法访问项目资料目录：'+raw+'。请检查磁盘和目录，或重新运行安装程序。')}
   return raw
 }
+// The legacy offline installer ships Electron resources + Linux archives.
+// Source checkouts and the online installer use stock Electron, even if a
+// shortcut doesn't pass any flags. Missing native files are never a WSL opt-in.
+function useNative(platform,packaged,args){
+  const native=args.includes('--film-native'),wsl=args.includes('--film-wsl')
+  if(native&&wsl)throw Error('请选择一种运行模式')
+  return native||(platform==='win32'&&!packaged&&!wsl)
+}
 function host(product,library,qa){
   const win=process.platform==='win32'
   const args=['-I','-B','-u','host/start.py']
@@ -35,4 +43,4 @@ function host(product,library,qa){
   }
   return ['/usr/bin/python3',args]
 }
-module.exports={host,configured,linuxPath}
+module.exports={host,configured,linuxPath,useNative}
