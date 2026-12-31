@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.environ.get('FILM_TEST_ROOT')
 ENGINE = Path(__file__).resolve().parents[1] / 'plugins/film/dsh-film-engine'
@@ -105,6 +106,25 @@ class FilmApproval(unittest.TestCase):
 
     def test_auto_full(self):
         self.flow('auto')
+        # A local patch consumes only its own notice. Resume and downstream
+        # gates must still see an invalidated script even after a scene save.
+        from lib import checkpoint
+        saved = {p: p.read_bytes() for p in self.p.glob('checkpoint_*.json')}
+        for stage, field in [('script', 'title'), ('scene_plan', 'style_playbook')]:
+            raw = (self.p/'artifacts'/f'{stage}.json').read_bytes()
+            args = dict(artifact=stage, revision=self.a.digest(raw),
+                        changes=[dict(path='/'+field, value='fixture-change')])
+            with patch.object(checkpoint, 'read_checkpoint', wraps=checkpoint.read_checkpoint) as reads:
+                result = self.a.stagekit.persist(Path(ROOT), self.p, args, True)
+            self.assertTrue(result['saved'])
+            self.assertEqual(result['checkpoint']['stage'], stage)
+            self.assertEqual(result['checkpoint']['status'], 'revision_required')
+            self.assertFalse(result['checkpoint']['written'])
+            reads.assert_called_once_with(self.p.parent, self.p.name, stage)
+        self.assertEqual([r['stage'] for r in self.a.stagekit.stale_reviews(self.p)], ['script', 'scene_plan'])
+        blocked = self.a.stagekit.checkpoint(self.p, dict(stage='edit', review='QA'))
+        self.assertEqual((blocked['stage'], blocked['status']), ('script', 'revision_required'))
+        self.assertEqual(saved, {p: p.read_bytes() for p in self.p.glob('checkpoint_*.json')})
 
     def test_manual_full(self):
         self.flow('manual')

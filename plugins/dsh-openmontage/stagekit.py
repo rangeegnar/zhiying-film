@@ -298,11 +298,14 @@ def revision_notice(project, stage, checkpoint):
                 action='请按原生修订流程复审当前版本并更新对应检查点，不重复提交全文，不删除旧版。')
 
 
-def stale_reviews(project):
+def stale_reviews(project, *, only=None):
+    """Resume checks both snapshots. A save only reports its own revision."""
     from film_artifacts import checked
     from lib.checkpoint import read_checkpoint
     result=[]
     for k in ('script','scene_plan'):
+        if only is not None and k != only:
+            continue
         if checked(project/('checkpoint_'+k+'.json')).is_file():
             issue=revision_notice(project,k,read_checkpoint(project.parent,project.name,k))
             if issue:
@@ -333,11 +336,10 @@ def persist(root, project, args, patch):
     result = save(project,args,patch)
     if result.get('saved') and args.get('artifact')=='script':
         result['scriptWindows']=script_windows(project)
-    if result.get('saved') and args.get('artifact') in ('script','scene_plan'):
-        for issue in stale_reviews(project):
-            if issue['stage']==args['artifact']:
-                result.update(checkpoint=issue,action=issue['action'])
-                return result
+    if result.get('saved'):
+        for issue in stale_reviews(project, only=args['artifact']):
+            result.update(checkpoint=issue,action=issue['action'])
+            return result
     if not result.get('saved') or not args.get('review'):
         return result
     stage = next((k for k,v in CANONICAL_STAGE_ARTIFACTS.items() if v==args['artifact']), None)
