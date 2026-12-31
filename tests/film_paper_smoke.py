@@ -54,9 +54,15 @@ class Paper(unittest.TestCase):
         self.assertEqual(paper['sha256'], sha)
         self.assertEqual(info['count'], 2)  # repeated raster removed
         self.assertEqual(info['skipped'], 0)
+        stem = 'f1-'+sha[:16]
+        self.assertEqual(info['index'], f'projects/fixture/artifacts/figures-{stem}.json')
+        self.assertEqual(info['sheet'], f'projects/fixture/assets/figures/{stem}-sheet.png')
         self.assertIn('Fig. 2', (self.root/paper['text']).read_text())
         self.assertTrue((self.root/info['sheet']).is_file())
         items = json.loads((self.root/info['index']).read_bytes())['items']
+        for item in items:
+            self.assertEqual(item['file'], 'assets/figures/'+item['id']+'.png')
+            self.assertEqual(digest((self.p/item['file']).read_bytes()), item['sha256'])
         self.assertEqual([(x['kind'], x['page']) for x in items], [('image', 1), ('vector', 3)])
         self.assertEqual(items[0]['caption'], 'Figure 1. Raster')
         self.assertEqual(items[1]['caption'], 'Fig. 2: Vector')
