@@ -70,7 +70,7 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  step('Start '+wc.getURL()+' '+(await page()).slice(0,170).replaceAll('\n','|'))
  await photo('home')
  step(await run('JSON.stringify([...document.querySelectorAll("button")].map(b=>b.ariaLabel||b.title).filter(Boolean).slice(0,27))'))
- assert.equal(wc.getURL(),'dsh-app://app/')
+ assert.equal(wc.getURL(),'dsh-app://app/','Unexpected desktop URL')
  const controls='[contenteditable="true"]'
  const newbtn=await run('Array.from(document.querySelectorAll("button")).find(e=>/(?:Film|mon5).*新建会话|New session in .*(?:Film|mon5)/.test(e.ariaLabel))?.ariaLabel')
  if(newbtn){await click('button[aria-label="'+newbtn+'"]');await delay(920)}
@@ -80,7 +80,23 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  assert(!(await run('!!document.querySelector("[data-brand=zhiying]")')))
  assert(!(await page()).includes('知映 · mon5'))
  assert(/探索未至之境|Into the Unknown/.test(await page()))
- assert.equal(await run('!!document.querySelector(".ec-title")'),theme)
+ assert.equal(await run('!!document.querySelector(".ec-mast")'),theme,'Landing page theme')
+ // On narrow desktops DSH initially unmounts the left sidebar, including
+ // its brand slot. Open it through the real UI before checking the title.
+ const openLeft='button[aria-label="打开侧边栏"],button[aria-label="Open sidebar"]'
+ const closeLeft='button[aria-label="收起侧边栏"],button[aria-label="Close sidebar"]'
+ const has=selector=>run('!!document.querySelector('+JSON.stringify(selector)+')')
+ const collapsed=await has(openLeft)
+ if(collapsed){
+   await click(openLeft)
+   await wait(()=>has(closeLeft))
+ }
+ assert.equal(await has('.ec-title'),theme,'Expanded sidebar theme')
+ if(collapsed){
+   await click(closeLeft)
+   await wait(()=>has(openLeft))
+   step('PASS narrow desktop sidebar opens and closes')
+ }
  step('PASS DSH landing page and selected theme')
  await run('document.querySelector(\'[contenteditable=true]\').focus()')
  const opened=Date.now()
