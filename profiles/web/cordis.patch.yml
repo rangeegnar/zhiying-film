@@ -32,14 +32,14 @@
             contextWindow: 512000
             input: [text, image]
             reasoningEfforts:
-              off: null
+              'off': null
               low: low
               high: high
               xhigh: xhigh
           - id: ecnu-max
             name: ecnu-max
             reasoningEfforts:
-              off: null
+              'off': null
               low: low
               high: high
               max: max

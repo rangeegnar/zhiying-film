@@ -50,6 +50,17 @@ $HOME/.local/share/
 
 本机网关使用系统 Python 的 PyYAML 按请求读取生效的模型设置。请确认 `python3 -I -c "import yaml"` 可用（Ubuntu 包名 `python3-yaml`）。
 
+### 可选：迁移推理等级
+
+在仓库根目录运行以下命令。输入是旧配置的副本，第二个参数是新版本的干净模板，输出必须是尚不存在的本地文件。不会自动替换正在使用的设置。
+
+```bash
+python3 -IB host/model_profile.py /path/to/old.yml profiles/web/cordis.patch.yml /path/to/new.yml
+python3 -IB tests/model_profile_test.py -v
+```
+
+只迁移同一提供商、同一模型 ID 的 `reasoningEfforts`，以及匹配提供商的 `compat.maxTokensField`。不导入旧提供商的地址、账号、密钥或额外模型。模板中其余配置保持模板值，**不要直接用生成文件覆盖个人配置**。迁移会保留字符串 `off`，将推理等级内旧版误写的 `false: null` 恢复为 `'off': null`；如与现有 `off` 冲突则拒绝输出。将本机配置及迁移结果放在仓库之外。
+
 ```bash
 export MONTAGE="$HOME/film-deps/OpenMontage"  # 改为已备好依赖的路径
 export DSH_RUNNER="$HOME/film-deps/harness"

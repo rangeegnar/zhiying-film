@@ -1,6 +1,7 @@
 """ChatECNU connector. Key stays in the host, never in the archive or the UI."""
 import http.server, urllib.request, urllib.error, ssl, json, threading, socketserver, shutil, pathlib, re, os
 import yaml
+from model_profile import load_profile
 
 
 def allowed(profile, route, model):
@@ -12,7 +13,7 @@ def allowed(profile, route, model):
     try:
         if profile.is_symlink() or not profile.is_file() or profile.stat().st_size > 2_000_000:
             return False
-        rows = yaml.safe_load(profile.read_text(encoding='utf-8'))
+        rows = load_profile(profile.read_text(encoding='utf-8'))
         configs = {r.get('id'):r.get('config',{}) for r in rows if isinstance(r,dict)}
         provider = configs['llm-pi-ai']['providers']['chatecnu']
         if provider['baseURL'].rstrip('/') != 'http://127.0.0.1:18783/v1':
