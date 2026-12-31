@@ -232,7 +232,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             static.append((number,name))
             continue
         bg = rgb(shot['background'])
-        if not paper and bg!=rgb(shots[0]['background']):
+        # Hex case affects neither the background nor the visibility of motion.
+        # Keep authored spelling in the emitted ASS and editable SVG.
+        if not paper and bg.upper()!=rgb(shots[0]['background']).upper():
             emit(0,a,b,r'{\pos(0,0)\p1\c'+bg+'}'+f'm 0 0 l {w} 0 {w} {h} 0 {h}')
         motion = False
         framed = frame_layers(layers, library, w, h, shot.get('exact',False), on_figure=paper)
@@ -240,7 +242,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             color = rgb(layer['color'])
             move = r'\move(' + ','.join(map(str,pos)) + ')'
             if art:
-                motion |= pos[:2]!=pos[2:] and color!=bg
+                motion |= pos[:2]!=pos[2:] and color.upper()!=bg.upper()
                 body = r'\p1}' + art
             else:
                 label = clean(layer['label'])

@@ -120,6 +120,29 @@ class Draft(unittest.TestCase):
             shot['layers']=[moving]
         self.assertTrue(draft.instructions(sections,scenes,args)[0])
 
+    def test_equivalent_hex_colors_do_not_count_as_motion(self):
+        sections,scenes,args=design()
+        shot=args['shots'][0]
+        shot['background']='#abcdef'
+        layer=shot['layers'][0]
+        for color in ('#abcdef','#AbCdEf','#ABCDEF'):
+            layer['color']=color
+            with self.subTest(color=color),self.assertRaisesRegex(ValueError,'第 1 镜'):
+                draft.instructions(sections,scenes,args)
+            self.assertEqual(layer['color'],color)
+        layer['color']='#ABCdEe'
+        art,_=draft.instructions(sections,scenes,args)
+        self.assertIn(draft.rgb(layer['color']),art)
+        # Multiple shots, out of input order; the paper shot is still exempt.
+        shots=[dict(shot,id=str(i),layers=[dict(layer,color=color)]) for i,color in
+               enumerate(('#ABCDEF','#ABCdEe','#AbCdEf','#abcdef','#abcdef'),1)]
+        shots[3]['figure']='f1-0123456789abcdef-01'
+        shots[4]['background']='#ABCDEF'
+        args['shots']=shots[::-1]
+        scenes=[dict(id=str(i),start_seconds=i-1,end_seconds=i) for i in range(1,6)]
+        with self.assertRaisesRegex(ValueError,'第 1、3、5 镜'):
+            draft.instructions(sections,scenes,args)
+
     def test_motion_errors_exempt_only_the_figure_in_a_mixed_draft(self):
         sections,_,args=design()
         scenes=[dict(id='paper',start_seconds=0,end_seconds=2),dict(id='draw',start_seconds=2,end_seconds=5)]
