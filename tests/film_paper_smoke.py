@@ -351,6 +351,34 @@ class Paper(unittest.TestCase):
             assemble(self.p,dict(revision=result['revision'],figureIds=[key],blocks=blocks))
         self.assertEqual(target.read_bytes(),b'hand-edited')
 
+    def test_missing_mixer_timestamps_preserve_voice_slots_and_silence(self):
+        import film_draft
+        sections,scenes,args = self.mixed()
+        for s in sections:
+            s['start_seconds'] += .15
+        audio = self.p/'assets/audio'/('cloud-'+'1'*28+'.mp3')
+        audio.parent.mkdir()
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=r=48000:f=600:d=0.5',audio], check=True)
+        args.update(needsAudio=True, tracks={s['id']:dict(text=s['text'], seconds=.55,
+                    file=audio.relative_to(self.root).as_posix()) for s in sections})
+        target = self.root/'timing.mp4'
+        def run(cmd,timeout,cwd):
+            # Reproduce intermittent missing amix timestamps after the first
+            # clip without relying on FFmpeg thread scheduling in this test.
+            i = cmd.index('-filter_complex')+1
+            self.assertIn(',apad=',cmd[i])
+            cmd[i] = cmd[i].replace(',apad=', ",asetpts='if(gte(N,36000),NAN,PTS)',apad=", 1)
+            subprocess.run(cmd, cwd=cwd, timeout=timeout, check=True)
+        film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
+        data = subprocess.check_output(['ffmpeg','-v','error','-i',target,'-ac','1','-ar','48000','-f','s16le','-'])
+        pcm = memoryview(data).cast('h')
+        self.assertAlmostEqual(len(pcm)/48000, 5, delta=.04)
+        for i in range(5):
+            slot = pcm[i*48000:(i+1)*48000]
+            self.assertLess(max(map(abs,slot[:4800])), 100)
+            self.assertGreater(max(map(abs,slot[9600:28800])), 1000)
+            self.assertLess(max(map(abs,slot[33600:])), 100)
+
     def test_figure_inputs_keep_audio_stream_and_portrait_duration(self):
         import film_draft
         sections,scenes,args = self.mixed()
