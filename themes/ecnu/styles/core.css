@@ -1,0 +1,31 @@
+/* Static paint only. Never hide #root or change the native intro's lifetime. */
+body[data-ecnu-design]{
+ --ec-bg:#f7f6f2;--ec-pane:#fffefa;--ec-edge:#eeede8;--ec-ink:#191919;--ec-sub:#655f5a;
+ --ec-line:#dcdad1;--ec-tint:#f4e3e2;--ec-red:#a6192e;--ec-seal:#a6192e;--ec-hover:#8b1627;
+ --ec-faint:color-mix(in srgb,var(--ec-red) 5%,var(--ec-pane));
+ --ec-serif:var(--dsh-font-family-text,"Times New Roman"),"ECNU Serif","Source Han Serif SC","Noto Serif SC","SimSun",serif;
+ --dsw-specific-sidebar-fill:var(--ec-edge);
+ color:var(--ec-ink);background-color:var(--ec-bg);accent-color:var(--ec-red);caret-color:var(--ec-red);
+ & ::selection{background-color:color-mix(in srgb,var(--ec-red) 18%,transparent)}
+ & :is([data-conversation-content],[data-plugin-panel],[data-testid="task-manager-page"]){background-color:var(--ec-bg)}
+ & :is(button,a,input,summary):focus-visible{outline-color:var(--ec-red)}
+ & :is([role=menu],[role=listbox],[role=dialog],dialog){background-color:var(--ec-pane);color:var(--ec-ink);border-color:var(--ec-line)}
+ & :is([role=option],[role=menuitem],[role=menuitemradio]):is([aria-selected=true],[aria-checked=true]){color:var(--ec-red)}
+ & [data-composer-card]{background-color:var(--ec-pane);border-color:var(--ec-line);box-shadow:0 4px 20px #38231009}
+ & [data-composer-card]:focus-within{border-color:color-mix(in srgb,var(--ec-red) 46%,var(--ec-line))}
+ & [data-message-bubble],& [data-film-user]{background-color:var(--dsw-specific-bubble);color:var(--ec-ink)}
+ & [data-chat-flow-kind] a[href]:not([role=button]){color:var(--ec-red)}
+ & [data-chat-flow-kind] blockquote{border-inline-start-color:var(--ec-red)}
+ & [data-chat-flow-kind] th{background-color:var(--ec-edge)}
+ & [data-chat-flow-kind] :is(th,td){border-color:var(--ec-line)}
+ & :is([data-dockkit-pane-body],[data-session-panel]){background-color:var(--ec-pane);border-color:var(--ec-line)}
+ & [data-dockkit-strip] [aria-selected=true]{background-color:var(--ec-tint);color:var(--ec-red)}
+}
+body[data-ecnu-design][data-ds-dark-theme]{
+ --ec-bg:#1d1c1b;--ec-pane:#292825;--ec-edge:#171615;--ec-ink:#f8f6f0;--ec-sub:#c2bcb4;
+ --ec-line:#46443f;--ec-tint:#46272a;--ec-red:#f898a7;--ec-hover:#bd2841
+}
+/* Preserve native input, code, player and toolbar metrics. */
+body[data-ecnu-design~=serif] :is(.ec-title,[data-content-phase=hero] [class*=_titleGroup],[data-chat-flow-kind] :is(h1,h2,h3),[data-plugin-header-part=title]){
+ font-family:var(--ec-serif)
+}

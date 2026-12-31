@@ -115,3 +115,11 @@ bash -n tools/launch-mac.sh
 - macOS：解压后运行 `DSH-Install/Install.command`，选择软件的上级目录和独立项目库。先启动 Docker Desktop 并允许挂载所选路径。首次可能联网拉取 linux/amd64 的 `python:3.11`；Apple Silicon 需要 amd64 模拟。启动所安装的 `DSH Film.app`。运行时与会话位于 Docker 卷 `dsh-film-storage`，成片另存于 `dsh-film-storage-archive`。请从侧栏下载成片，备份时保留两个卷，升级不需要删除它们。此预览包未签名、未公证；在 Mac 真机测试前不要视为已验证的发行版。
 
 切换库时，请先结束任务。Windows 和 Linux 在首次打开新位置时复制同一用户配置下缺少的 `film-<12 位十六进制>` 项目，不覆盖同名目录；不要手动移除资料库标记。还原时可重新打开原版本，旧项目原件保留，新版新增资料需要单独备份。
+
+## 校园主题与本机复用
+
+使用 main 的 Host 与插件包配套构建。标准 `python3 -IB tools/prepare.py` 仅装配仓库内的主题代码、Film 插件和干净的示例配置，不查找旧安装。改动主题后重新装配插件并重启。运行 `python3 -IB tests/campus_test.py` 可离线检查主题加载、卸载和素材边界（需要 Node 24）。
+
+仅供已拥有旧桌面主题的用户：准备运行时后，在 WSL 中显式执行 `python3 -IB tools/prepare.py --legacy-campus "/mnt/c/path/to/old-desktop/resources"`，再构建桌面。该选项仅复用与 1.1.2 个人主题及 1.0.0 开场完全匹配的本地文件，校验失败就停止；不导入旧版 Film 工具、账户、会话或项目。开场注册写入新用户的示例配置，不覆盖已有配置。此类个人构建和素材不要上传或对外分发。要恢复公开构建，在全新构建目录使用标准命令，不要发布个人包。
+
+新安装使用独立的 zhiying-film 数据目录，旧目录保持不变。模型服务凭证请按上方「真实模型调用」单独配置，不要提交到 Git。

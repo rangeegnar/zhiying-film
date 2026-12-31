@@ -3,3 +3,6 @@
 - insert:
     - id: zhiying-desktop
       name: /opt/zhiying/desktop.mjs
+- insert:
+    - id: ecnu-design
+      name: /home/film/.dsh/local-plugins/dsh-ecnu-design/host.js

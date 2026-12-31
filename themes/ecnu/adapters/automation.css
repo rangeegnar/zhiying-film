@@ -1,0 +1,11 @@
+body[data-ecnu-design~=adapters] [data-testid=task-manager-page]{
+ & [class*=_pageScroll]{background-color:var(--ec-bg)}
+ & [class*=_pageHeading]{border-color:var(--ec-line)}
+ & button[class*=_filterTabActive]{color:var(--ec-red);border-color:var(--ec-red)}
+ & :is([class*=_searchField],[class*=_recommendationGrid] button,[class*=_detailPane],[class*=_detailPage]){background-color:var(--ec-pane);border-color:var(--ec-line)}
+ & [class*=_recommendationGrid] button:enabled:hover{border-color:var(--ec-red);background-color:var(--ec-faint)}
+ & :is([class*=_recommendationWhen],[class*=_nextRunRelative]){color:var(--ec-red)}
+ & :is([class*=_recommendationDescription],[class*=_rowSummary]){color:var(--ec-sub)}
+ & [class*=_listRows] button[class*=_selectedRow]{background-color:var(--ec-tint);border-color:var(--ec-red)}
+ & :is(textarea,input):focus{border-color:var(--ec-red)}
+}

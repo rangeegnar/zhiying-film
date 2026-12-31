@@ -11,3 +11,5 @@
 | [rcedit](https://github.com/electron/rcedit) | 5.0.2 | 仅在构建时改写 Windows 程序的产品信息。 |
 
 其他自备依赖包括 Chromium、FFmpeg、FFprobe、HyperFrames、Remotion、办公文档组件、字体和各自的库。具体内容与许可取决于本地构建输入。ChatECNU 为独立的第三方服务，本项目不提供凭证或额度，亦不代表 DeepSeek、OpenMontage 或华东师范大学。
+
+校园主题以本项目的本地 dsh-ecnu-design 1.1.2 外观代码为基础。公开源码不附带校园标识、插画、花狮开场和字体文件；本地复用不会改变这些素材的原有权利或授权范围。主题不代表学校官方发行或认可。

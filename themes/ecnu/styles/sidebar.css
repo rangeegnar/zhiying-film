@@ -1,0 +1,20 @@
+body[data-ecnu-design] [data-slot=sidebar]{
+ & [data-slot="sidebar.session.action"]>button:enabled{background-color:var(--ec-seal);color:white;border-color:var(--ec-seal)}
+ & [data-slot="sidebar.session.action"]>button:enabled:hover{background-color:var(--ec-hover)}
+ & :is([class*=_panelEntryActive] button,[data-row-key^="session:"][class*=_selected]){color:var(--ec-red);background-color:var(--ec-tint);box-shadow:inset 2px 0 var(--ec-red)}
+ & [class*=_panelEntryActive] [class*=_panelGlyph],& [class*=_folderActive]{color:var(--ec-red)}
+ & [data-sidebar-workspace-header]{color:var(--ec-sub)}
+ & [data-slot="settings.launcher"] button:is(:hover,[aria-expanded=true]){background-color:var(--ec-tint);color:var(--ec-red)}
+}
+body[data-ecnu-design] [data-shortcut-modal=settings]{
+ background-color:var(--ec-pane);color:var(--ec-ink);border-color:var(--ec-line);
+ & [class*=_navTitle]{color:var(--ec-red)}
+ & [class*=_navCell][class*=_active],& [class*=_themeCube][class*=_selected]{color:var(--ec-red);background-color:var(--ec-tint);border-color:var(--ec-red)}
+ & section>[class*=_card]{border-color:var(--ec-line);background-color:var(--ec-pane)}
+ & [class*=_navCell]:hover{color:var(--ec-red)}
+ & .ec-options{font:inherit;color:var(--ec-ink);padding-block:12px}
+ & .ec-options summary{cursor:pointer;font-weight:600}
+ & .ec-options div{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px 10px;margin:16px 0}
+ & .ec-options label{display:flex;align-items:center;gap:6px;cursor:pointer}
+ & .ec-options button{font:inherit;color:var(--ec-red);background:none;border:0;padding:4px 0;cursor:pointer}
+}

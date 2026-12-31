@@ -1,0 +1,11 @@
+body[data-ecnu-design~=adapters] [data-plugin-panel]{
+ & [data-plugin-bar]{background-color:var(--ec-bg);border-color:var(--ec-line)}
+ & [data-plugin-header-part=title]{color:var(--ec-ink)}
+ & [class*=_navigation]{background-color:color-mix(in srgb,var(--ec-bg) 70%,var(--ec-edge));border-color:var(--ec-line)}
+ & [class*=_searchField]{background-color:var(--ec-pane);border-color:var(--ec-line)}
+ & [data-mine-group] [class*=_heading]{color:var(--ec-sub)}
+ & [data-mine-group] [class*=_entryRow]{background-color:var(--ec-pane);border-color:var(--ec-line)}
+ & [data-mine-group] [class*=_entryRow]:is(:hover,[data-selected=true]){background-color:var(--ec-tint);border-color:var(--ec-red);color:var(--ec-red)}
+ & :is([data-plugin-row],[class*=_detailSection]){border-color:var(--ec-line)}
+ & [data-plugin-rows] [class*=_rowLine]{background-color:var(--ec-pane)}
+}

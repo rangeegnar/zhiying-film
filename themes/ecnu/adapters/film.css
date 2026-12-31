@@ -1,0 +1,29 @@
+/* A Film update or a missing Film plugin requires no fallback component.
+   These paint rules do not participate in event handling, measurements or scrolling. */
+body[data-ecnu-design~=adapters]{
+ & [data-plugin="dsh-film-studio"]{
+  --dsw-alias-brand-primary:var(--ec-red);
+  --dsw-alias-state-business-primary:var(--ec-red);
+  & section:is([aria-label="视频参数"],[aria-label="视频制作看板"]){
+   background-color:var(--ec-bg);color:var(--ec-ink);
+   & button[class*=_outline]{background-color:var(--ec-pane);border-color:var(--ec-line)}
+   & button[class*=_outline]:enabled:hover{border-color:var(--ec-red)}
+   & :is(progress,input){accent-color:var(--ec-red)}
+   & [role=progressbar]{color:var(--ec-red)}
+   & video{box-shadow:0 0 0 1px var(--ec-line)}
+  }
+  & [aria-label="本会话视频"]{--dsw-alias-bg-layer-2:var(--ec-tint)}
+  & [aria-label="本会话视频"] button[aria-pressed=true]{box-shadow:inset 3px 0 var(--ec-red)}
+  & :is([aria-label="视频制作视图"],[aria-label="当前项目的成片版本"],[aria-label="视频参数"]) :is([aria-selected=true],[aria-pressed=true],[aria-checked=true]){
+   background-color:var(--ec-tint);color:var(--ec-red);border-color:var(--ec-line)
+  }
+  & [aria-label="刷新制作进度"]:enabled:hover{color:var(--ec-red)}
+  &[data-slot="settings.models.footer"] :is(button,input){border-color:var(--ec-line)}
+ }
+ & :is([data-slot="conversation.session.header.utilities"],[data-slot="conversation.input.left"]) button[aria-label="视频制作看板"]:enabled{
+  color:var(--ec-red);border-color:var(--ec-line);
+  &:hover{background-color:var(--ec-tint)}
+ }
+ & :is([data-plugin="dsh-video-shelf"],[aria-label="视频成片列表"]) button:enabled:hover{color:var(--ec-red)}
+ & [data-plugin="dsh-film-command"] :is(mark,button:enabled:hover){color:var(--ec-red);background-color:var(--ec-tint)}
+}
