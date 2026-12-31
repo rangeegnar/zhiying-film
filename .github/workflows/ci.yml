@@ -28,6 +28,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install test dependency
-        run: python -m pip install --only-binary=:all: PyYAML==6.0.3
+        run: |
+          python -m pip install --only-binary=:all: PyYAML==6.0.3
       - name: Node and Python offline suites
         run: python -IB tools/check_offline.py
