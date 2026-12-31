@@ -25,11 +25,13 @@
         baseURL: http://127.0.0.1:18783/v1
         compat:
           supportsDeveloperRole: false
+          maxTokensField: max_tokens
           thinkingFormat: deepseek
         models:
           - id: ecnu-plus
             name: ecnu-plus
             contextWindow: 512000
+            maxTokens: 64000
             input: [text, image]
             reasoningEfforts:
               'off': null
@@ -38,6 +40,9 @@
               xhigh: xhigh
           - id: ecnu-max
             name: ecnu-max
+            contextWindow: 512000
+            maxTokens: 64000
+            input: [text, image]
             reasoningEfforts:
               'off': null
               low: low

@@ -67,6 +67,20 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(new[0]['config']['providers']['other']['models'][0]['reasoningEfforts'], {'high':'high'})
         self.assertEqual(profile.migrate(output, template), output)
 
+    def test_chatecnu_multimodal_defaults(self):
+        rows = profile.load_profile((ROOT/'profiles/web/cordis.patch.yml').read_text())
+        providers = next(r for r in rows if r.get('id') == 'llm-pi-ai')['config']['providers']
+        self.assertEqual(providers['chatecnu']['compat']['maxTokensField'], 'max_tokens')
+        models = {m['id']: m for m in providers['chatecnu']['models']}
+        for name, top in [('ecnu-plus', 'xhigh'), ('ecnu-max', 'max')]:
+            with self.subTest(model=name):
+                model = models[name]
+                self.assertEqual(model['input'], ['text', 'image'])
+                self.assertEqual(model['contextWindow'], 512000)
+                self.assertEqual(model['maxTokens'], 64000)
+                self.assertEqual(model['reasoningEfforts'],
+                                 {'off': None, 'low': 'low', 'high': 'high', top: top})
+
     def test_public_defaults_survive_ordinary_pyyaml(self):
         patch = ROOT/'profiles/web/cordis.patch.yml'
         rows = yaml.safe_load(patch.read_bytes())
