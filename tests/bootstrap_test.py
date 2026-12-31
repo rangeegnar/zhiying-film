@@ -103,7 +103,17 @@ class Installer(unittest.TestCase):
             boot.provision({}, 'runtime', 'plugins', True)
         self.assertFalse(boot.INDEX.exists())
 
-    def test_restart_and_plugin_edit_skip_runtime_install(self):
+    @patch.object(boot.shutil, 'disk_usage')
+    def test_does_not_download_runtime_with_insufficient_space(self, usage):
+        usage.return_value.free = 1024
+        with patch.object(boot.runtime, 'build') as build, self.assertRaisesRegex(ValueError, '空间不足'):
+            boot.provision({}, 'runtime', 'plugins', False)
+        build.assert_not_called()
+
+    @patch.object(boot.shutil, 'disk_usage')
+    def test_restart_and_plugin_edit_skip_runtime_install(self, usage):
+        # Tests use tiny fake payloads, including on small CI tmpfs mounts.
+        usage.return_value.free = 20 * 2**30
         def assemble(work, cache, manifest):
             (work / 'frontend').mkdir()
             (work / 'frontend/index.html').write_bytes(b'ui')
