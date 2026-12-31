@@ -1,0 +1,89 @@
+import {execFile} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
+import {join} from 'node:path'
+
+const adapter=fileURLToPath(new URL('./approval.py',import.meta.url))
+const labels={research:'研究',proposal:'视觉方案',script:'脚本',scene_plan:'分镜',assets:'素材',edit:'剪辑',compose:'成片终审'}
+const accept='确认并继续',reject='停止本次制作'
+
+export function modeRule(mode){
+  if(mode==='全自动制作')return '本项目为全自动制作。用户在提交时仅预授权本项目按完整流程推进。Film 自动记录 approval_policy，在每个阶段校验和自审通过后处理确认；不要再次征求逐阶段许可。'
+  if(mode==='人工确认')return '本项目为人工确认。Film 在每个必要节点展示确认卡，等待用户选择。事先准备好真实、清晰的审查摘要，不能自行推断同意。'
+  throw Error('缺少有效的 Film 制作模式')
+}
+
+// The worker receives only trusted run state plus stage/summary, never tool-supplied authority.
+function worker(cfg,params,signal){
+  signal.throwIfAborted()
+  return new Promise((resolve,reject)=>{
+    const root=process.env.FILM_ENGINE_ROOT
+    const child=execFile(join(root,'.venv/bin/python'),['-I','-B',adapter],
+      {cwd:root,signal,timeout:30000,maxBuffer:1024*1024},(error,stdout)=>{
+        if(error)return reject(Error('Film 检查点服务暂不可用'))
+        let value
+        try{value=JSON.parse(stdout)}catch{return reject(Error('检查点服务返回异常'))}
+        if(value.error)return reject(Error(value.error))
+        resolve(value)
+      })
+    child.stdin.on('error',()=>{})
+    child.stdin.end(JSON.stringify({...params,project:cfg.id,owner:cfg.owner,mode:cfg.mode==='全自动制作'?'auto':'manual'}))
+  })
+}
+
+export async function initialize(cfg,exec){
+  modeRule(cfg.mode)
+  await worker(cfg,{op:'init'},exec.signal)
+  cfg.prepared=true
+}
+
+// A native user question is independent of DSH sandbox escalation (including "never").
+export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
+  const stage=cp.stage
+  modeRule(cfg.mode)
+  if(cfg.stopped||cfg.waiting||!cfg.prepared||!Object.hasOwn(labels,stage))throw Error('当前项目不能确认此阶段')
+  const request={stage,review,movie:cfg.movie}
+  const pause=action=>{
+    cfg.stopped=true
+    exec.concludeTurn()
+    return {stage,status:'awaiting_human',written:false,action}
+  }
+  cfg.waiting=stage
+  try{
+    let result
+    if(cfg.mode==='人工确认'){
+      const inspected=await invoke(cfg,{...request,op:'inspect'},exec.signal)
+      if(inspected.written===false)return inspected
+      const {stamp,summary}=inspected
+      exec.signal.throwIfAborted()
+      const id=cfg.id+'-'+stage
+      const answer=await ctx.userQuestions.ask({agent:exec.agent,signal:exec.signal,questions:[{
+        id,header:'Film · '+labels[stage],question:'确认「'+labels[stage]+'」并继续？',
+        detail:summary,options:[{label:accept},{label:reject}],
+      }]})
+      exec.signal.throwIfAborted()
+      const item=answer?.answers?.[0]
+      if(answer?.answers?.length!==1||item?.id!==id||item.custom||item.selected?.length!==1||item.selected[0]!==accept)
+        return pause('未确认，已停止本次制作。已保存的成果和检查点会保留。')
+      result=await invoke(cfg,{...request,op:'confirm',stamp},exec.signal)
+    }else{
+      result=await invoke(cfg,{...request,op:'auto'},exec.signal)
+    }
+    if(result?.written===false&&stage==='compose')return result
+    if(result?.stage!==stage||result.status!=='completed')throw Error('未能核实本阶段审批结果')
+    return result
+  }catch(err){
+    exec.signal.throwIfAborted()
+    return pause('本次确认未完成：'+String(err.message).slice(0,220))
+  }finally{cfg.waiting=''}
+}
+
+// Keep the normal chat and other Film sessions untouched.
+export function filmGuard(cfg,exec){
+  if(!cfg)return
+  if(cfg.stopped||cfg.waiting)return 'Film 正在等待确认或已停止，不能继续本次制作。'
+  if(!['bash','write','edit','apply_patch'].includes(exec.name))return
+  const args=exec.arguments||{}
+  const target=exec.name==='bash'||exec.name==='apply_patch'?JSON.stringify(args):String(args.path||args.file_path||args.filePath||'')
+  if(/write_checkpoint|human_approved|approval\.py|checkpoint[_./]|decision_log\.json|proposal_packet\.json|\.film-session|approval_policy/i.test(target))
+    return '审批记录仅由 Film 插件管理。请使用 openmontage_save 或 openmontage_checkpoint，禁止自行写入。'
+}

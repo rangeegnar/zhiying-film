@@ -112,7 +112,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     return reason+'，第 '+(Number.isSafeInteger(data.retry)?data.retry:1)+' 次重试'
   }
   function roundState(start){
-    return {start,end:0,status:'running',awaiting:'',retryLabel:'',modelSince:0,steps:{},issues:[],checked:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
+    return {start,end:0,status:'running',awaiting:'',retryLabel:'',modelSince:0,steps:{},issues:[],checked:false,finalApproved:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
   }
   // Projection from Session events. Never inspect user prompts, assistant chunks or internal traces.
   function connect(ctx,sid,isSelected){
@@ -404,7 +404,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           calls.set(d.callId,{op,id:job.id,name:outputName(job.id,args.mp4)})
           if(op==='draft'||op==='render'){
             const {render,review,present,...steps}=job.steps
-            update(job,{output:'',checked:false,checkedFor:'',issues:[],steps})
+            update(job,{output:'',checked:false,finalApproved:false,checkedFor:'',issues:[],steps})
           }
           update(job,{tool:op,notice:''});dirty=true
         }else if(e.type==='tool/result'){
@@ -420,8 +420,8 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           if(call.op==='stageResult'){
             const cp=data?.checkpoint??data
             const stage=cp?.stage||call.stage
-            if(cp?.status==='awaiting_human')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:'产物已保存，等待确认后继续。'})
-            else if(cp?.status==='completed')update(job,{awaiting:'',notice:''})
+            if(cp?.status==='awaiting_human')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:str(cp.action,250)||'产物已保存，等待确认后继续。'})
+            else if(cp?.status==='completed')update(job,{awaiting:'',notice:'',...(stage==='compose'?{finalApproved:true}:{})})
             else if(cp?.status==='revision_required')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:'已保存修订，旧检查点不再匹配。需要复审。'})
             else if(cp?.reason&&cp?.written===false)update(job,{notice:'产物已保存，阶段检查未通过。'})
             else if(data?.draft&&data?.saved===false)update(job,{notice:'暂存为草稿，等待模型修正。'})
@@ -681,10 +681,11 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     const current=currentMovie(s),hasMedia=!!current,voice=s.detail==='历史项目'?s.audio.length>0:s.detail.split(' · ')[6]!=='无配音'
     const preview=arr=>arr.slice(0,60).map((a,n)=>h('div',{key:n,style:{marginBottom:10}},note([Number.isFinite(a?.start_seconds)?clock(a.start_seconds):n+1,str(a?.label||a?.id,50)].filter(Boolean).join('  ')),str(a?.text||a?.description,420)))
     const forMovie=hasMedia&&(report?.output_path?outputName(s.id,report.output_path)===current.name:!s.revision&&s.items.length===1)
-    const checked=hasMedia&&((forMovie&&report?.status==='pass')||(s.checked&&(!s.checkedFor||s.checkedFor===current.name)))
+    const needsFinal=productionModes.includes(s.detail?.split(' · ').at(-1))
+    const checked=hasMedia&&(needsFinal?!!s.finalApproved&&forMovie&&report?.status==='pass':(forMovie&&report?.status==='pass')||(s.checked&&(!s.checkedFor||s.checkedFor===current.name)))
     const issues=[...(hasMedia&&s.checkedFor===current.name?s.issues:[]),...(forMovie&&Array.isArray(report?.issues_found)?report.issues_found.map(a=>str(a?.description||a,180)).filter(Boolean):[])]
     const live=s.status==='running'
-    const review=['质量检查',checked||issues.length,checked?(forMovie&&report?.status==='pass'?'审片通过':'技术检查通过'):issues.length?'请核对':'',issues.join('\n'),'review']
+    const review=['质量检查',checked||(!needsFinal&&issues.length),checked?(forMovie&&report?.status==='pass'?'审片通过':'技术检查通过'):issues.length?'请核对':s.checked?'技术检查通过，待终审':'',issues.join('\n'),'review']
     const rendering=['视频渲染',hasMedia,hasMedia?s.items.length+' 个版本':'',null,'render']
     const rows=s.revision?[
       ['接收修改',true,'第 '+s.revision+' 轮修改'],
@@ -719,6 +720,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     }))
   }
   const defaults=['60s','16:9','自动主题','自动配色','无配音','自动推理']
+  const productionModes=['全自动制作','人工确认']
   const themes=['自动主题','极简图解','扁平动效','清爽专业','杂志极简','手绘叙事','光谱科普']
   const palette=['自动配色','浅色','深色','暖色','冷色','高对比']
   const row={display:'flex',alignItems:'center',flexWrap:'wrap',gap:8}
@@ -726,7 +728,9 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   function read(text){
     const tag=text.match(/^\/film\s*【视频：([^】\n]+)】\s*/u)
     const data=tag?.[1].split(' · ')
-    return {tag:tag?.[0]||text.match(/^\/film\s*/u)?.[0]||'',values:data&&(data.length===6||data.length===7)?data:defaults}
+    if(data?.length===7&&productionModes.includes(data[6]))data.splice(6,0,'')
+    const valid=!data||data.length===6||data.length===7||(data.length===8&&productionModes.includes(data[7]))
+    return {tag:tag?.[0]||text.match(/^\/film\s*/u)?.[0]||'',values:data&&valid?data:defaults,valid}
   }
   const {IconChevronRightOutlineRegular,IconChevronLeftOutlineRegular,IconNewChatOutlineRegular,IconSpeakerOutlineRegular,IconChevronUpOutlineRegular,IconSlidersTwoOutlineRegular}=require('@deepseek-ai/dsh-client-ui-primitives/client')
   const primary='var(--dsw-alias-label-primary)'
@@ -999,7 +1003,8 @@ function filmTextChoice(value,preference){
     R.useEffect(refresh,[directory,refresh])
     const {texts,speech:models}=joinModels(selection.groups,configured(view),savedModels(view))
     const entries=texts.map(e=>({...e,id:modelKey(e.provider,e.model)}))
-    const v=read(draft.draft).values
+    const {values:v,valid:validHeader}=read(draft.draft)
+    const mode=v[7]??productionModes[0]
     const current=selection.pending||selection.current
     const activeId=current&&modelKey(current.provider,current.model)
     const preference=view?.namespaces.find(x=>x.ns===speechNs)?.value?.preferredText
@@ -1009,7 +1014,7 @@ function filmTextChoice(value,preference){
     const effort=effortPlan(selected?.reasoning,v[5],target===activeId?current?.reasoningEffort:undefined)
     const voiceOK=resolveSpeech(models,v[4]).valid
     const waiting=snapshot.status==='loading'||selection.status==='loading'
-    const issue=failure||snapshot.error||selection.error?'模型设置读取失败，请重新打开下拉框。':
+    const issue=!validHeader?'制作参数无效，请恢复默认后重选。':failure||snapshot.error||selection.error?'模型设置读取失败，请重新打开下拉框。':
       !selected?'请在设置中启用文本模型并重新选择。':
       !effort.valid?'推理等级已变更，请重新选择或恢复默认。':!voiceOK?'请重新选择语音模型和音色，或选择无配音。':''
     const canSubmit=!waiting&&!issue&&!!view
@@ -1021,7 +1026,8 @@ function filmTextChoice(value,preference){
     function sync(next){
       const old=shell.draftSnapshot,parsed=read(old.text)
       if(!filming(shell.state.getSnapshot())||locked||!parsed.tag)return
-      const mark=next.join('|')===defaults.join('|')?'':'【视频：'+next.join(' · ')+'】 '
+      const encoded=next.filter((x,i)=>i!==6||x)
+      const mark=encoded.join('|')===defaults.join('|')?'':'【视频：'+encoded.join(' · ')+'】 '
       const lead='/film '+mark,delta=lead.length-parsed.tag.length
       const shift=items=>(items||[]).map(item=>({...item,offset:item.offset+delta}))
       const text=lead+old.text.slice(parsed.tag.length)
@@ -1030,6 +1036,7 @@ function filmTextChoice(value,preference){
     }
     function put(i,x){
       const next=read(shell.draftSnapshot.text).values.slice()
+      if(i===7&&next.length===6)next.push('')
       next[i]=i===6&&!x?'session':x
       if(i===6){
         const id=x||activeId
@@ -1053,6 +1060,11 @@ function filmTextChoice(value,preference){
       h('div',{style:{overflow:'auto',flex:'1 1 auto',minHeight:0,padding:'0 20px'}},
         h('div',{inert:locked?true:undefined},
           h('div',{style:{...group,borderTop:0}},
+            field('制作模式',h(R.Fragment,null,
+              h(SegmentedControl,{id:'film-mode',label:'制作模式',value:mode,
+                options:productionModes.map(t=>({value:t,label:t})),onChange:t=>put(7,t)}),
+              note(mode==='人工确认'?'关键节点由你确认后继续，保留完整审片。':'提交即授权本次制作自动推进，保留完整审片。')))),
+          h('div',{style:group},
             h('div',{style:align},caption('模型配置'),
               h(Button,{variant:'ghost',size:'sm',title:'从设置刷新模型','aria-label':'从设置刷新模型',
                 disabled:waiting||locked,icon:icon(IconRefreshOutlineRegular),onClick:refresh})),
@@ -1084,8 +1096,10 @@ function filmTextChoice(value,preference){
     const voice=info[6]==='无配音'?'':info[11]||info[6]
     const effort=info[8]
     const fields=[['文本模型',info[7]],['推理',effort],['视频时长',info[0]],['画面宽高比',info[1]],['输出分辨率',info[2]+' px · '+info[3]+' · MP4'],['视觉主题',info[4]],['配色方案',info[5]],['语音模型',voice?[info[12],info[10],voice].filter(Boolean).join(' · '):info[6]]]
+    const mode=info.length===(voice?14:11)&&productionModes.includes(info.at(-1))?info.at(-1):''
+    if(mode)fields.unshift(['制作模式',mode])
     return h(DisclosureRow,{title:'视频参数',open,expandable:true,expandOnRowClick:true,onToggle:()=>toggle(x=>!x),
-      headerAccessory:h('span',{style:style.note},[info[0],info[1],info[7]].join(' · '))},
+      headerAccessory:h('span',{style:style.note},[info[0],info[1],mode||info[7]].join(' · '))},
       h('div',{'aria-label':'本次制作参数',style:{...style.grid,gap:6,padding:'8px 2px 10px 12px'}},...fields.map(([key,value])=>
         h('div',{key,style:{...style.row,justifyContent:'space-between'}},h('span',{style:style.note},key),h('span',null,value)))))
   }

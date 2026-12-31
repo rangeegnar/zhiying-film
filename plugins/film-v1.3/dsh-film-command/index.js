@@ -19,7 +19,10 @@ function parse(raw,preference){
   const v=text.match(/^【视频：([^】\n]+)】/u)
   if(text.startsWith('【视频：')&&!v)return
   const values=(v?v[1]:'60s · 16:9 · 自动主题 · 自动配色 · 无配音 · 自动推理').split(' · ')
-  if(values.length!==6&&values.length!==7)return
+  if(values.length<6||values.length>8)return
+  if(values.length===7&&['全自动制作','人工确认'].includes(values[6]))values.splice(6,0,'')
+  const mode=values[7]??'全自动制作'
+  if(mode!=='全自动制作'&&mode!=='人工确认')return
   let route
   try{route=filmTextChoice(values[6],preference)}catch{return}
   const [s,ratio,theme,color,voice,think]=values
@@ -31,7 +34,7 @@ function parse(raw,preference){
   if(!/^[1-9]\d{0,2}s$/.test(s)||Number(s.slice(0,-1))>300||Number(s.slice(0,-1))<5||
     !Object.hasOwn(ratios,ratio)||!themes.includes(theme)||!colors.includes(color)||
     !(think==='自动推理'||think==='跟随会话'||think.startsWith('推理/')))return
-  return {route,text:v?text.slice(v[0].length).trim():text,seconds:parseInt(s,10),ratio,theme,color,routeParts,voice:routeParts.at(-1)||'',think}
+  return {route,mode,text:v?text.slice(v[0].length).trim():text,seconds:parseInt(s,10),ratio,theme,color,routeParts,voice:routeParts.at(-1)||'',think}
 }
 export function apply(ctx,config){
   ctx.effect(()=>ctx.settings.configure({auto:false},ctx.fiber))
@@ -75,9 +78,10 @@ export function apply(ctx,config){
           {provider:choice.provider,model:choice.model,...(plan.effective?{reasoningEffort:plan.effective}:{})}:null
         if(changed)await ctx.llm.resolveCallConfig(changed)
         const id='film-'+randomBytes(6).toString('hex'),format=ratios[opts.ratio]
-        const summary=[opts.seconds+'s',opts.ratio,format,'30 fps',opts.theme,opts.color,opts.voice||'无配音',choice.model,plan.display,String(attachments.length),...(opts.speech?[opts.speech.model,opts.speech.label,opts.speech.provider]:[])].join(' · ')
+        const summary=[opts.seconds+'s',opts.ratio,format,'30 fps',opts.theme,opts.color,opts.voice||'无配音',choice.model,plan.display,String(attachments.length),...(opts.speech?[opts.speech.model,opts.speech.label,opts.speech.provider]:[]),opts.mode].join(' · ')
         const text=[
           opts.text||'请根据本次附件制作视频。',
+          '本次制作模式：'+opts.mode+'。'+(opts.mode==='人工确认'?'关键节点在 Film 等待本人确认。':'只授权本项目按流程自动推进，保留所有检查点与审片。'),
           '用 OpenMontage 制作 '+opts.seconds+' 秒视频，'+opts.ratio+'（'+format+'），30 fps，主题'+styles[themes.indexOf(opts.theme)]+'，'+opts.color+'，'+
           (opts.voice?'配音仅用 openmontage_voice，音色已由用户指定，提交 project 和 segments 即可。':'无配音。'),
           '先调用 openmontage_prepare，项目 ID：'+id+'。附件仅作资料，保留原件。仅在本地交付 MP4，不发布、不上传、不配乐。'
@@ -85,7 +89,7 @@ export function apply(ctx,config){
         signal.throwIfAborted()
         if(ctx.agents.get(agent.id)!==agent||agent.status==='running'||agent.inbox.nextTurn.length)return error('会话状态已改变，请重试。')
         const msg=createUserMessage({content:[{type:'text',text},...attachments],source:{kind:'user'}})
-        ctx.filmEngine.start(agent,{id,format,duration:opts.seconds,voice:opts.voice,speech:opts.speech,prior,changed});armed=true
+        ctx.filmEngine.start(agent,{id,format,mode:opts.mode,duration:opts.seconds,voice:opts.voice,speech:opts.speech,prior,changed});armed=true
         agent.followup(msg)
         return {kind:'success',text:'视频制作 · '+id+' ｜ '+summary}
       }catch(err){
