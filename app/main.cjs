@@ -80,7 +80,7 @@ async function connect(){
   const info=await launchHost()
   if(native){
     archiveDir=native.archive
-    if(path.resolve(info.engineRoot)!==native.root)throw Error('Invalid native workspace')
+    if(fs.realpathSync.native(info.engineRoot)!==fs.realpathSync.native(native.root))throw Error('Invalid native workspace')
   }else if(process.platform!=='darwin'){
     if(!/^[A-Za-z0-9_.-]+$/.test(info.user)||info.user.startsWith('.'))throw Error('用户目录无效')
     const home=process.platform==='win32'?path.win32.join('\\\\wsl.localhost\\Ubuntu\\home',info.user):app.getPath('home')

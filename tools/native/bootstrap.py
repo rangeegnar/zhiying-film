@@ -1,4 +1,4 @@
-"""Portable Windows/macOS runtime. All third party payloads come from pinned upstreams."""
+"""Portable native runtime. All third party payloads come from pinned upstreams."""
 import argparse
 import concurrent.futures
 import json
@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -127,13 +128,30 @@ def build(target, dest):
         frontend=dest/'dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html').items()}
 
 
-def fingerprint():
+def fingerprint(target):
     import hashlib
     h = hashlib.sha256()
+    if target=='linux-x64':
+        h.update((COMMON/'requirements.txt').read_bytes())
     for path in [HERE/'manifest.json', HERE/'requirements.txt', COMMON/'manifest.json',
                  COMMON/'deps/package-lock.json', COMMON/'hyper/package-lock.json']:
         h.update(path.read_bytes())
     return h.hexdigest()[:16]
+
+
+def fixture_files(folder):
+    """Minimal offline attachments; never borrow files from the user's machine."""
+    import base64
+    (folder/'probe.png').write_bytes(base64.b64decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
+    with zipfile.ZipFile(folder/'probe.docx','x') as doc:
+        doc.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        doc.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        doc.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                     '<w:body><w:p><w:r><w:t>Film QA</w:t></w:r></w:p></w:body></w:document>')
 
 
 def provision(target, doctor):
@@ -149,7 +167,7 @@ def provision(target, doctor):
     if not exe.is_file():
         raise RuntimeError('Missing Electron')
     stamp = CACHE/(target+'.json')
-    base = CACHE/(target+'-'+fingerprint())
+    base = CACHE/(target+'-'+fingerprint(target))
     receipt = base/'ready.json'
     if not receipt.is_file():
         if doctor:
@@ -209,7 +227,10 @@ def main():
         progress=ROOT/'checks/native-ui.log'
         offset=progress.stat().st_size if progress.exists() else 0
         before = log.stat().st_size if log.exists() else 0
-        result=subprocess.run([*cmd,'--verify-zhiying','--disable-gpu'],cwd=ROOT,timeout=180)
+        with tempfile.TemporaryDirectory(prefix='film-fixtures-') as fixture:
+            fixture_files(Path(fixture))
+            result=subprocess.run([*cmd,'--verify-zhiying','--disable-gpu'],cwd=ROOT,timeout=180,
+                                  env=dict(os.environ,FILM_QA_FIXTURES=fixture))
         if progress.exists():
             print(progress.read_bytes()[offset:].decode('utf8','replace')[:2400])
         if log.exists():

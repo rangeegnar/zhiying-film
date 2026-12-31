@@ -22,10 +22,26 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Build and extract Windows online installer without modifying the desktop
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -IB tools/native/build.py windows --output "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE) { exit 1 }
+          $exe = (Get-Item "$env:RUNNER_TEMP/Film-native-*-windows.exe").FullName
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-Content "$exe.sha256").Split(' ')[0]) { throw 'Checksum' }
+          & $exe --test | Out-Null
+          if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP/test-error.txt"; exit 1 }
+          $name = (Get-Item $exe).BaseName -replace '-windows$',''
+          "NATIVE_APP=$env:RUNNER_TEMP\$name" >> $env:GITHUB_ENV
       - name: Windows native (no WSL)
         if: runner.os == 'Windows'
         shell: cmd
         run: |
+          cd /d "%NATIVE_APP%" || exit /b 1
           call start.cmd --setup || exit /b 1
           call start.cmd --doctor || exit /b 1
           call start.cmd --smoke || exit /b 1
@@ -33,24 +49,31 @@ jobs:
       - name: macOS native (no Docker)
         if: runner.os == 'macOS'
         run: |
-          bash start.sh --setup
-          bash start.sh --doctor
-          bash start.sh --smoke
-          bash start.sh --verify
+          python -IB tools/native/build.py macos --output "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          shasum -a 256 -c Film-native-*-macos.zip.sha256
+          ditto -x -k Film-native-*-macos.zip .
+          ./Film-native-*-macos/Install.command --setup
+          launch=("$HOME"/Applications/DSH\ Film\ *.app/Contents/MacOS/DSH)
+          "${launch[0]}" --smoke
+          "${launch[0]}" --verify
       - name: Linux native
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap python3-yaml fontconfig libgtk-3-0t64 libasound2t64 libnss3 libgbm1 libxss1
-          bash start.sh --native --setup
-          bash start.sh --native --doctor
-          bash start.sh --native --smoke
+          sudo apt-get install -y unzip python3-yaml fontconfig libgtk-3-0t64 libasound2t64 libnss3 libgbm1 libxss1
+          python -IB tools/native/build.py linux --output "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          sha256sum -c Film-native-*-linux.zip.sha256
+          unzip -q Film-native-*-linux.zip
+          ./Film-native-*-linux/install.sh --setup
+          "$HOME"/.local/share/zhiying-film/native-*/start --smoke
       - name: Offline tests and public source allowlist
         if: runner.os == 'Linux' && !cancelled()
         run: |
           python3 -m venv .test-env
           .test-env/bin/python -m pip install --only-binary=:all: -r tests/requirements-ci.txt
-          export PATH="$(dirname "$(find "$PWD/cache/native" -path '*/bin/node' -type f | head -1)"):$PATH"
+          export PATH="$(dirname "$(find "$HOME/.local/share/zhiying-film" -path '*/bin/node' -type f | head -1)"):$PATH"
           .test-env/bin/python -IB tools/check_offline.py
           .test-env/bin/python -IB tools/package_release.py --preview --output "$RUNNER_TEMP/film-preview"
           cd "$RUNNER_TEMP/film-preview"

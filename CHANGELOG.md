@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 原生桌面预览：Windows x64、macOS Intel / Apple Silicon、Linux x64 直接运行 DSH 和 OpenMontage，原有 WSL、Docker 和 bubblewrap 启动入口保留。
+- 新增原生在线安装包构建、本机独立数据目录、归档写保护预检、离线冒烟和界面验证。
+
 - 为 main 和 PR 加入离线 CI，明确区分通过、失败和需要外部引擎的测试。
 - 增加贡献与审查规范、可信本机性能验收入口和标签发行草稿流程。
 

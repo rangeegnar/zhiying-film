@@ -4,11 +4,37 @@
 
 使用 [README 的启动命令](README.md#从源码启动) 即可，**不必再执行下方的手工装配步骤**。启动器不会创建系统快捷方式，不要求管理员身份启动 Electron，不修改 DSH 和 OpenMontage 源码。普通启动会读取本机同一用户已有的 Film 设置；`--setup` 和 `--doctor` 不启动 Host、不连接模型、不迁移配置。首次进入后请自行配置模型。先退出旧客户端，避免争用同一工作区。
 
-| 用途 | Windows | Linux / macOS |
+| 原生模式 | Windows | macOS（Linux 在 start.sh 后先加 --native） |
 | --- | --- | --- |
 | 初始化并启动 | `.\start.cmd` | `bash start.sh` |
 | 只准备依赖和本地构建 | `.\start.cmd --setup` | `bash start.sh --setup` |
-| 离线检查前置条件、Electron 压缩包和四个运行时归档 | `.\start.cmd --doctor` | `bash start.sh --doctor` |
+| 离线核对 Electron 下载包、运行时记录和关键文件哈希 | `.\start.cmd --doctor` | `bash start.sh --doctor` |
+| 测试 Host、插件、技术审片与归档 | `.\start.cmd --smoke` | `bash start.sh --smoke` |
+| 在图形桌面上测试隐藏窗口及合成附件 | `.\start.cmd --verify` | `bash start.sh --verify` |
+
+Windows 使用支持本地脚本的系统 PowerShell、本地 NTFS 短路径（如 `D:\Film`）和系统 curl、tar。Mac 需正常的系统终端、ditto、sandbox-exec。Linux x86_64 需 glibc、Landlock ABI 3 或更高、curl、tar、unzip、sha256sum、字体及 Electron 的 GTK、NSS、ALSA、GBM 等系统库。使用普通账户，不要关闭操作系统或浏览器的沙箱。旧 Linux 桌面仍可用下方 bubblewrap 方案。
+
+需要联网访问 GitHub、Astral、Node.js、npm、PyPI 和 Chromium 下载站。按 [通用清单](tools/bootstrap/manifest.json) 与 [平台清单](tools/native/manifest.json) 检查下载；在程序目录内构建 `cache/native` 和 `cache/clone`，不全局安装 npm、pip 包。中断可重复运行；迁移程序目录后需移走原缓存再装配，虚拟环境包含绝对路径。安装后测试不要求密钥。冒烟测试只处理临时合成信号，不验证实际模型质量、服务额度或完整创作。
+
+| 平台 | 原生用户数据根目录 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\ZhiYingFilm\Native` |
+| macOS | `~/Library/Application Support/ZhiYingFilm/Native` |
+| Linux | `~/.local/share/ZhiYingFilm/Native` |
+
+同一用户的原生版本共用上表目录，**不能并行运行**。其中 `Desktop` 放外观与启动日志，`home/.dsh` 放会话和配置，`studio/projects` 放项目，`studio/film-library` 放归档。正常更新仅重新装配代码，不拿配置模板覆盖设置。不要把用户目录复制到仓库。旧版资料和工作区不会自动迁入；测试会话单独使用临时目录。
+
+校内路由由 Host 读取当前系统的 `CHATECNU_API_KEY`，或当前用户主目录的 `.config/zhiying-film/ecnu.env` 中的 `OPENAI_API_KEY`，无需把密钥写进启动脚本。回环网关使用 18783 端口和每次启动的临时令牌，端口占用请先退出其他实例。原生写限制分别用 Windows 低完整性进程、macOS sandbox-exec 和 Linux Landlock 实现。仅对制片进程验证归档拒写，**不提供虚拟机级读隔离或网络隔离**。仅运行可信插件，不要导入不可信脚本；需要原隔离策略时使用回退入口。
+
+## 原生在线安装包
+
+在干净 Git 提交上使用 Python 3.11+：`python -IB tools/native/build.py windows macos linux`。Windows EXE 需在 Windows x64 上用 .NET Framework 编译器生成；其他系统可单独指定 `macos linux`。输出 `dist/native/` 下以提交号命名的安装器及同名 `.sha256`。这些是未签名的本地预览包，不是 Release。Mac 和 Linux 解压后执行安装脚本；加 `--setup` 可只安装不打开。Windows 的 `--test` 只在安装器旁解包到新目录，不创建快捷方式。解包和安装不覆盖同名目标。
+
+Windows 交互安装可选择程序父目录，成功后添加桌面快捷方式；Mac 安装到 `~/Applications`，Linux 安装到 `~/.local/share/zhiying-film/native-提交号` 并写入当前用户的应用菜单。首次仍需联网。卸载时先退出，移走对应程序目录及其快捷方式即可保留个人数据。回退不会迁移配置或成片。
+
+## 保留的旧启动方式
+
+Windows 用 `.\start.cmd --wsl`，Mac 用 `bash start.sh --docker`，Linux 用 `bash start.sh`。可分别再加 `--setup` 或 `--doctor`。以下说明只适用于旧运行时。
 
 - **Windows**：在本地盘克隆，不放在 UNC 路径。若缺 WSL，按系统要求在管理员终端执行 `wsl --install -d Ubuntu`，必要时重启，打开 Ubuntu 完成用户初始化。在 `wsl -l -v` 确认 Ubuntu 使用版本 2，主目录应为 `/home/<用户名>`。启动在 Windows 终端执行，不需要 PowerShell 7、WSLg 或 Windows Python。
 - **Linux / WSL 后端**：推荐 Ubuntu 24.04+、Debian 12+ x86_64，普通用户，系统 `/usr/bin/python3` 3.11+、PyYAML、curl、CA 证书、GNU tar、gzip、dpkg、fontconfig、bubblewrap。脚本只在交互终端得到同意后才调用 sudo 安装缺失包；非交互环境会打印所需命令。若旧系统 Python 版本不足，请换用受支持的发行版。Linux 还需要图形会话及 GTK、NSS、ALSA、GBM 等库。若命名空间或 Electron 沙箱受限，请让系统管理员配置相应权限，不要禁用沙箱。

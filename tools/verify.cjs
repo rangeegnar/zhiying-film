@@ -129,7 +129,7 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  assert(await run('!document.querySelector('+JSON.stringify(pane)+')'))
  assert(await run('!document.querySelector("button[inert][aria-disabled=true]")'))
  step('PASS delete closes and unlocks')
- const fixtures=path.join(__dirname,'fixtures')
+ const fixtures=process.env.FILM_QA_FIXTURES||path.join(__dirname,'fixtures')
  if(!docs&&fs.existsSync(fixtures)){
    const files=fs.readdirSync(fixtures).filter(x=>/\.(docx|png)$/.test(x)).map(x=>[x,fs.readFileSync(path.join(fixtures,x)).toString('base64')])
    await run('(()=>{const input=document.querySelector("input[type=file]");const list=new DataTransfer();for(const [n,b] of '+JSON.stringify(files)+'){list.items.add(new File([Uint8Array.from(atob(b),s=>s.charCodeAt(0))],n,{type:n.endsWith("png")?"image/png":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}))}input.files=list.files;input.dispatchEvent(new Event("change",{bubbles:true}))})()')
@@ -141,7 +141,8 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
    assert((await page()).includes('2 个附件'))
    step('PASS Image and Office attachments')
  }else step('SKIP attachment UI: optional tools/fixtures missing')
- assert(!main.isMenuBarVisible())
+ if(mac)assert.equal(require('electron').Menu.getApplicationMenu().items[0].label,'DeepSeek Harness')
+ else assert(!main.isMenuBarVisible())
  if(docs){
    assert.equal(shots.size,3,'需要两个默认插件和正常动画才能更新 README')
    const folder=path.resolve(__dirname,'../docs/screenshots')

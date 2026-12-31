@@ -15,8 +15,16 @@ function runtime(product,qa){
   }
   const parent=process.platform==='win32'?process.env.LOCALAPPDATA:process.platform==='linux'?
     path.join(os.homedir(),'.local','share'):path.join(os.homedir(),'Library','Application Support')
-  const state=qa?fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'film-native-'))):
-    path.resolve(parent,'ZhiYingFilm','Native')
+  // Windows runner TEMP can contain an 8.3 alias. Resolve the existing parent
+  // natively before appending any app-owned names, as Python Path.resolve does.
+  if(!qa)fs.mkdirSync(parent,{recursive:true,mode:0o700})
+  const state=qa?fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'film-native-'))):
+    path.join(fs.realpathSync.native(parent),'ZhiYingFilm','Native')
+  for(const dir of [path.dirname(state),state,path.join(state,'Desktop')]){
+    if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700})
+    if(fs.lstatSync(dir).isSymbolicLink()||fs.realpathSync.native(dir)!==dir)
+      throw Error('Invalid native data directory')
+  }
   const root=path.join(state,'studio')
   const args=['-I','-B','-X','utf8','-u',path.join(product,'host','native.py'),'--target',target,'--state',state]
   if(qa)args.push('--test')

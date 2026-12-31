@@ -1,4 +1,4 @@
-"""Native Windows/macOS broker. Only this process owns the archive and cloud credential."""
+"""Native Film broker. Archive publication and the campus API key stay host-side."""
 import argparse
 import http.client
 import json
@@ -7,7 +7,6 @@ from pathlib import Path
 import queue
 import re
 import secrets
-import shutil
 import signal
 import subprocess
 import sys
@@ -180,6 +179,9 @@ def supervise(child, state, opt, port):
     threading.Thread(target=pump,daemon=True).start()
     if not opt.smoke:threading.Thread(target=closed,daemon=True).start()
     ready=False
+    required={'[film-studio] native right tab registered','[film-guard] per-composer controls enabled',
+              '[film-command] /film registered','[film-engine] cloud voice',
+              '[openmontage] tools registered: 11'}
     end=time.monotonic()+(270 if opt.smoke else 150)
     try:
         while child.poll() is None:
@@ -187,10 +189,13 @@ def supervise(child, state, opt, port):
             try:line=lines.get(timeout=1)
             except queue.Empty:continue
             if line is None:break
+            if opt.smoke:
+                required={prefix for prefix in required if not line.startswith(prefix)}
             match=re.search(r'http://127\.0\.0\.1:(\d+)/\?token=([a-zA-Z0-9_.~-]+)',line)
             if match and not ready:
                 if int(match[1])!=port:raise RuntimeError('DSH bound an unexpected port')
                 if opt.smoke:
+                    if required:raise RuntimeError('Missing Film registrations: '+', '.join(sorted(required)))
                     smoke(port,match[2])
                     return
                 send(port=port,launch=match[2],engineRoot=str(state/'studio'))
@@ -252,5 +257,11 @@ if __name__=='__main__':
         with tempfile.TemporaryDirectory(prefix='film-probe-',ignore_cleanup_errors=True) as tmp:
             run(Path(tmp).resolve(),args)
     elif args.state and args.state.is_absolute():
+        if args.test and args.state.name.startswith('film-native-'):
+            # Accept canonical temp aliases (8.3 on CI), never redirect the live library.
+            canonical=args.state.resolve(strict=True)
+            if args.state.is_symlink() or canonical.parent!=Path(tempfile.gettempdir()).resolve():
+                raise ValueError('Invalid test directory')
+            args.state=canonical
         run(film_archive.checked(args.state),args)
     else:ap.error('Native user data directory missing')
