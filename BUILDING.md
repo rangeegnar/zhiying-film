@@ -102,11 +102,11 @@ pwsh -NoProfile -File tools/electron.ps1
 ```powershell
 npm ci --prefix tools/vendor --ignore-scripts
 pwsh -NoProfile -File tools/build.ps1 -Label local016
-$setup = (Resolve-Path .\dist\DSH-0.1.6-win-x64-Setup.exe).Path
+$setup = (Resolve-Path .\dist\DSH-0.1.7-win-x64-Setup.exe).Path
 (Start-Process -FilePath $setup -ArgumentList '--test' -WindowStyle Hidden -Wait -PassThru).ExitCode
 ```
 
-返回 0 表示安装器已在 `dist/install-check` 的独立目录完成校验，不会替换桌面快捷方式。构建脚本从本地前端清单读取图标，不下载或提交图标素材。正式安装需手动运行自建的未签名安装包。默认安装到 `%LOCALAPPDATA%\Programs\DSH Film\0.1.6`，资料默认在“文档/DSH/Projects”。两项都能调整，须选独立的本地目录。快捷方式为「DSH」。
+返回 0 表示安装器已在 `dist/install-check` 的独立目录完成校验，不会替换桌面快捷方式。构建脚本从本地前端清单读取图标，不下载或提交图标素材。正式安装需手动运行自建的未签名安装包。默认安装到 `%LOCALAPPDATA%\Programs\DSH Film\0.1.7`，资料默认在“文档/DSH/Projects”。两项都能调整，须选独立的本地目录。快捷方式为「DSH」。
 
 还原时先退出程序，备份项目与配置，移走上述版本目录以及指向它的桌面和开始菜单快捷方式即可。不要删除原 DSH 安装、其他知映版本或 WSL 用户数据。分发前请阅读 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
@@ -122,7 +122,7 @@ bash -n tools/launch-mac.sh
 
 脚本核对 Electron、运行时归档的 SHA-256，输出到 `dist/`，拒绝覆盖已有同名包。可只传入其中一个平台参数。
 
-- Linux x64：使用支持用户及网络命名空间的桌面环境，需 Python 3.11+、PyYAML、bubblewrap 和 Electron 的 GTK 等依赖。用普通用户执行 `sh dist/DSH-0.1.6-linux-x64.run`。有 Zenity 则弹窗选目录，否则在终端输入。也可以传 `--prefix "$HOME/Apps" --projects "$HOME/Documents/DSH/Projects" --no-shortcut`，启动安装子目录下的 `DSH`。
+- Linux x64：使用支持用户及网络命名空间的桌面环境，需 Python 3.11+、PyYAML、bubblewrap 和 Electron 的 GTK 等依赖。用普通用户执行 `sh dist/DSH-0.1.7-linux-x64.run`。有 Zenity 则弹窗选目录，否则在终端输入。也可以传 `--prefix "$HOME/Apps" --projects "$HOME/Documents/DSH/Projects" --no-shortcut`，启动安装子目录下的 `DSH`。
 - macOS：解压后运行 `DSH-Install/Install.command`，选择软件的上级目录和独立项目库。先启动 Docker Desktop 并允许挂载所选路径。首次可能联网拉取 linux/amd64 的 `python:3.11`；Apple Silicon 需要 amd64 模拟。启动所安装的 `DSH Film.app`。运行时与会话位于 Docker 卷 `dsh-film-storage`，成片另存于 `dsh-film-storage-archive`。请从侧栏下载成片，备份时保留两个卷，升级不需要删除它们。此预览包未签名、未公证；在 Mac 真机测试前不要视为已验证的发行版。
 
 切换库时，请先结束任务。Windows 和 Linux 在首次打开新位置时复制同一用户配置下缺少的 `film-<12 位十六进制>` 项目，不覆盖同名目录；不要手动移除资料库标记。还原时可重新打开原版本，旧项目原件保留，新版新增资料需要单独备份。

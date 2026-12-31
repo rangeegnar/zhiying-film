@@ -10,9 +10,9 @@ using System.Threading.Tasks;
 using System.Linq;
 [assembly: AssemblyTitle("DeepSeek Harness 安装程序")]
 [assembly: AssemblyProduct("DeepSeek Harness")]
-[assembly: AssemblyVersion("0.1.6.0")]
+[assembly: AssemblyVersion("0.1.7.0")]
 internal static class Setup {
-    const string Version="0.1.6";
+    const string Version="0.1.7";
     static readonly string Self=Assembly.GetExecutingAssembly().Location;
     static string Product,Desktop,Menu;
     static string Hex(byte[] d){return BitConverter.ToString(d).Replace("-","").ToLowerInvariant();}
@@ -47,7 +47,7 @@ internal static class Setup {
         if(Eq(target,exe))return true;
         if(Previous!=null&&Eq(target,Previous))return true;
         foreach(string root in new[]{"ZhiYing","ZhiYingFilm","DSH Film"})
-          foreach(string v in new[]{"0.1.3","0.1.4","0.1.5","0.1.6"})
+          foreach(string v in new[]{"0.1.3","0.1.4","0.1.5","0.1.6",Version})
             if(Eq(target,Path.Combine(Local,"Programs",root,v,"DeepSeekHarness.exe")))return true;
         return false;
     }

@@ -9,7 +9,7 @@ const baseURL='dsh-app://app/'
 const name=app.getName()
 let workspace,filmRoot,archiveDir
 const locations=require('./locations.cjs')
-const store=path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA-library016':'ZhiYingFilm')
+const store=path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA-library017':'ZhiYingFilm')
 app.setPath('userData',store)
 app.setAppUserModelId('cn.zhiying.Film')
 app.commandLine.appendSwitch('lang','zh-CN')
@@ -66,7 +66,7 @@ async function connect(){
   if(process.platform!=='darwin'){
     if(!/^[A-Za-z0-9_.-]+$/.test(info.user)||info.user.startsWith('.'))throw Error('用户目录无效')
     const home=process.platform==='win32'?path.win32.join('\\\\wsl.localhost\\Ubuntu\\home',info.user):app.getPath('home')
-    const state=path.join(home,'.local','share','zhiying-film',qa?'qa-library016':'user')
+    const state=path.join(home,'.local','share','zhiying-film',qa?'qa-library017':'user')
     workspace ||= path.join(state,'projects')
     archiveDir=path.join(state,'film-library')
   }

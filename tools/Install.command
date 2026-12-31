@@ -11,7 +11,7 @@ case "$(uname -m)" in
 esac
 command -v docker >/dev/null || die "请先安装 Docker Desktop。视频引擎需要 Linux/amd64 容器。"
 docker info >/dev/null 2>&1 || die "请先启动 Docker Desktop。"
-echo 'DeepSeek Harness · Film 0.1.6  本地集成版'
+echo 'DeepSeek Harness · Film 0.1.7  本地集成版'
 echo '软件安装到所选目录的 DSH Film.app；项目目录保存原件副本、分镜、配音、工程和成片。'
 echo '运行时与设置使用独立 Docker 卷 dsh-film-storage，不会修改原生 Harness。'
 parent=$(osascript -e 'POSIX path of (choose folder with prompt "选择软件安装目录（将创建 DSH Film.app）" default location (path to applications folder))')
@@ -49,8 +49,8 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.dsh.film.desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>DSH Film</string>
-<key>CFBundleVersion</key><string>16</string>
-<key>CFBundleShortVersionString</key><string>0.1.6</string>
+<key>CFBundleVersion</key><string>17</string>
+<key>CFBundleShortVersionString</key><string>0.1.7</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

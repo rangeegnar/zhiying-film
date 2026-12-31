@@ -1,7 +1,7 @@
 {
   "name": "dsh-film-desktop",
   "productName": "DeepSeek Harness",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "DeepSeek Harness · 本地集成版",
   "private": true,
   "main": "main.cjs"

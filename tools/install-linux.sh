@@ -26,14 +26,14 @@ def check(path):
     if path==Path.home() or len(path.parts)<3 or path!=path.resolve() or any(c in str(path) for c in '\r\n'):
         sys.exit('请选择单独的绝对路径，不支持符号链接或根目录。')
     return path
-print("DeepSeek Harness · Film 0.1.6 / Linux x64")
+print("DeepSeek Harness · Film 0.1.7 / Linux x64")
 print("项目目录保存附件副本、脚本、分镜、素材与成片。首次启动会复制缺少的旧项目，保留原件。")
 try:import yaml
 except ImportError:sys.exit("缺少 python3-yaml。请先安装 python3-yaml 和 bubblewrap。")
 if not shutil.which('bwrap'):sys.exit("请先安装 bubblewrap。")
-root=check(params.prefix or choose('软件目录（将创建 DSH-Film-0.1.6）',Path.home()/'.local/opt'))
+root=check(params.prefix or choose('软件目录（将创建 DSH-Film-0.1.7）',Path.home()/'.local/opt'))
 lib=check(params.projects or choose('项目资料目录（请选择空目录或已有资料库）',Path.home()/'Documents/DSH/Projects'))
-dest=root/'DSH-Film-0.1.6'
+dest=root/'DSH-Film-0.1.7'
 if dest.is_relative_to(lib) or lib.is_relative_to(dest):sys.exit('软件和资料目录不能重叠')
 if dest.exists():sys.exit('安装位置已有相同版本。请另选目录，不会覆盖已有文件。')
 marker=lib/'.dsh-film-library'
