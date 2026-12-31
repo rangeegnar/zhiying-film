@@ -160,6 +160,14 @@ def frame_layers(layers, library, w, h, exact, *, on_figure=False):
 
 def figure_layout(shot, dims, w, h):
     """One fit shared by FFmpeg and the editable SVG; reserve the lower 15%."""
+    if 'figureCrop' in shot:
+        crop = shot['figureCrop']
+        need(isinstance(crop,list) and len(crop)==4 and all(type(v) is int for v in crop),
+             'figureCrop 应为原图 PNG 的 [左,上,宽,高] 整数像素')
+        left,top,cw,ch = crop
+        need(min(left,top)>=0 and min(cw,ch)>=2 and left+cw<=dims[0] and top+ch<=dims[1],
+             f'figureCrop 超出 {dims[0]}×{dims[1]} 原图或太小；请核对图索引')
+        dims = cw,ch
     box = shot.get('figureBox', [round(.05*w), round(.06*h), round(.90*w), round(.74*h)])
     need(isinstance(box,list) and len(box)==4 and all(type(v) is int for v in box),
          'figureBox 应为 [左,上,宽,高] 整数坐标')
@@ -209,7 +217,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         need(shot, '缺少镜头：'+name)
         layers = shot.get('layers', [])
         paper = 'figure' in shot
-        need(paper or 'figureBox' not in shot, 'figureBox 需要论文图 ID')
+        need(paper or not ('figureBox' in shot or 'figureCrop' in shot), 'figureBox / figureCrop 需要论文图 ID')
         need(isinstance(layers,list) and len(layers)<=32 and (paper or layers), '无图时需 1–32 层')
         bg = rgb(shot['background'])
         if not paper and bg!=rgb(shots[0]['background']):
@@ -264,10 +272,14 @@ def _figure_inputs(cmd, scenes, args, figures, offset):
             continue
         key = shot['figure']
         x,y,fw,fh,dy = figure_layout(shot,figures[key][2],w,h)
+        crop = ''
+        if 'figureCrop' in shot:
+            left,top,cw,ch = shot['figureCrop']  # validated in figure_layout
+            crop = f'crop=w={cw}:h={ch}:x={left}:y={top}:exact=1,'
         active = f"enable='gte(t,{a/100})*lt(t,{b/100})'"
         bg = shot['background'][1:]  # rgb() validated this before building filters
         filters.extend([
-            f'[{streams[key]}:v]scale={fw}:{fh}[img{i}]',
+            f'[{streams[key]}:v]{crop}scale={fw}:{fh}[img{i}]',
             f'{src}drawbox=w=iw:h=ih:c=0x{bg}:t=fill:{active}[bg{i}]',
             f"[bg{i}][img{i}]overlay=x={x}:y='{y}+{dy}*(t-{a/100})/{(b-a)/100}':{active}[v{i}]"
         ])
