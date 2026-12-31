@@ -218,7 +218,7 @@ def media(args,p):
     if 'duration' in args:require(0<float(args['duration'])<=3600,'目标时长须在 0–3600 秒之间')
     return local(p/'renders'/name,BASE)
 
-def inspect_video(args,p,v):
+def inspect_video(args,p,v,*,verified_sha256=None):
     require(v.is_file() and v.stat().st_size>100,'未找到成片')
     meta=probe(v)
     vs=next((s for s in meta['streams'] if s['codec_type']=='video'),None)
@@ -233,7 +233,8 @@ def inspect_video(args,p,v):
     if 'duration' in args and abs(float(args['duration'])-sec)>1:problems.append('成片时长偏离目标超过 1 秒')
     if args.get('needsAudio',True) and not au:problems.append('缺失音轨')
     if au and abs(float(au.get('duration',sec))-sec)>1:problems.append('音轨与画面时长差超过 1 秒')
-    stem=digest(v)
+    # Only preserve can supply this call-local digest of the read-only archive.
+    stem=verified_sha256 or digest(v)
     folder=local(p/'artifacts/om-review',BASE)
     folder.mkdir(exist_ok=True)
     sheet=local(folder/(stem[:20]+'.jpg'),BASE)
@@ -332,12 +333,13 @@ def preserve(args,p,v,kind='cut',*,temporary=False):
         # immutable bytes, not an agent-writable working copy.
         item=submit(v,p.name,kind)
         movie=local(LIBRARY/p.name/item['name'],LIBRARY)
-        require(digest(movie)==item['sha256'],'归档内容不一致')
+        verified=digest(movie)
+        require(verified==item['sha256'],'归档内容不一致')
     except (OSError,ValueError) as exc:
         raise ValueError(f'成片未受保护，保留工作文件 {rel(v)}。请检查桌面成片库并重试：{exc}') from exc
     if temporary:
         v.unlink(missing_ok=True)
-    result=inspect_video(args,p,movie)
+    result=inspect_video(args,p,movie,verified_sha256=verified)
     result.update(item,protected=True)
     return result
 

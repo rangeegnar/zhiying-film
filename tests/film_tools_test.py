@@ -81,6 +81,9 @@ class Preflight(unittest.TestCase):
             with patch.object(stagekit, 'MENU_TTL', 0):
                 self.assertFalse(run()['cached'])
             self.assertEqual(len(counter), 4)
+            with patch.dict(os.environ, npm_config_prefix=str(root / 'tools')):
+                self.assertFalse(run()['cached'])
+                self.assertTrue(run()['cached'])
             self.assertIn('unavailable', stagekit.preflight(root, True, store=store, probe=lambda: 1/0))
             self.assertFalse(run()['cached'])
             (store/'menu.json').write_text('not json')
@@ -97,6 +100,21 @@ class Stage(unittest.TestCase):
     def test_engine_manifest_and_current_contract(self):
         from lib.pipeline_loader import load_pipeline_readonly
         m = load_pipeline_readonly('animated-explainer')
+        from copy import deepcopy
+        changed = deepcopy(m)
+        stages = stagekit.stage_contract(changed)
+        self.assertEqual(stages['assets']['inputs'], {'scene_plan':'scene_plan', 'script':'script'})
+        self.assertEqual(stages['compose']['primary'], 'render_report')
+        changed['stages'].insert(1, dict(name='extra', produces=['new_brief'],
+                                        required_artifacts_in=['research_brief'], human_approval_default=True))
+        changed['stages'][2]['required_artifacts_in'].append('new_brief')
+        updated = stagekit.stage_contract(changed)
+        self.assertEqual(list(updated)[1], 'extra')
+        self.assertTrue(updated['extra']['gated'])
+        self.assertEqual(updated['proposal']['inputs']['new_brief'], 'extra')
+        changed['stages'][1]['produces'] = []
+        with self.assertRaisesRegex(ValueError, 'new_brief'):
+            stagekit.stage_contract(changed)
         row = stagekit.stage_info(Path(ROOT), m, 'script', 'script', True)
         self.assertIn('script', row['produces'])
         self.assertTrue(row['human_approval_default'])

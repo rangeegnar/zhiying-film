@@ -13,7 +13,7 @@ from campus import theme_files, intro_files
 PLUGINS = {
     "dsh-film-guard": "index.js client.js",
     "dsh-openmontage": "index.js client.js workflow.py stagekit.py film_artifacts.py film_assemble.py film_draft.py film_refine.py",
-    "film/dsh-film-engine": "index.js cloud.js timing.js approval.js approval.py",
+    "film/dsh-film-engine": "index.js cloud.js timing.js guides.js approval.js approval.py",
     "film/dsh-film-command": "index.js client.js providers.js saved.js",
     "film/dsh-film-studio": "index.js client.js",
 }

@@ -21,7 +21,7 @@ def fingerprint(root):
     paths.extend(root / '.local-setup/bin' / name for name in
                  ('ffmpeg', 'ffprobe', 'hyperframes', 'node', 'chrome'))
     paths.extend(sorted((root / 'tools').glob('*.py')))
-    values = [MENU_VERSION, str(root)]
+    values = [MENU_VERSION, str(root), os.environ.get('npm_config_prefix')]
     for p in paths:
         try:
             st = p.stat()
@@ -150,6 +150,65 @@ def manifest_for(project):
     return load_pipeline_readonly(flow)
 
 
+def stage_contract(manifest):
+    """Native checkpoint order, primary artifacts and required input producers."""
+    from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS
+    from lib.pipeline_loader import get_stage_order, get_stage_human_approval_default
+    stages, producers = {}, {}
+    for name, row in zip(get_stage_order(manifest), manifest['stages'], strict=True):
+        if name != row['name'] or name in stages:
+            raise ValueError('阶段顺序或名称无效：' + name)
+        primary = CANONICAL_STAGE_ARTIFACTS.get(name)
+        outputs = row.get('produces', [])
+        if primary and primary not in outputs:
+            raise ValueError('流程未声明主产物：' + primary)
+        inputs = {}
+        for key in row.get('required_artifacts_in', []):
+            if key not in producers:
+                raise ValueError('缺少上游产物定义：' + key)
+            inputs[key] = producers[key]
+        stages[name] = dict(primary=primary, inputs=inputs,
+                            gated=get_stage_human_approval_default(manifest, name) is not False)
+        for key in outputs:
+            if key in producers:
+                raise ValueError('上游产物来源不唯一：' + key)
+            producers[key] = name
+    return stages
+
+
+def check_priors(project, flow, manifest, stage):
+    """Recheck persisted facts under the project lock, including after a manual pause."""
+    from film_artifacts import checked
+    from lib.checkpoint import read_checkpoint
+    from lib.pipeline_loader import get_stage_order
+    # Only the Film explainer enforces a complete run. Preserve the native
+    # adapter's existing optional-checkpoint behavior for other pipelines.
+    stages = stage_contract(manifest) if flow == 'animated-explainer' else None
+    required = stages[stage]['inputs'] if stages else {}
+    manual = False
+    for name in get_stage_order(manifest):
+        if name == stage:
+            break
+        path = checked(project / ('checkpoint_' + name + '.json'))
+        if not stages and not path.exists():
+            continue
+        prior = read_checkpoint(project.parent, project.name, name)
+        if stages and (not prior or prior['status'] != 'completed' or prior['stage'] != name or
+                       prior['project_id'] != project.name or prior['pipeline_type'] != flow):
+            raise ValueError('请先完成本项目上游阶段：' + name)
+        manual |= prior.get('checkpoint_policy') == 'manual_all'
+        gated = prior.get('human_approval_required') or (stages and (stages[name]['gated'] or manual))
+        if gated and not prior.get('human_approved'):
+            raise ValueError('请先完成上游人工确认：' + name)
+        for key, source in required.items():
+            if source == name and key not in prior['artifacts']:
+                raise ValueError('上游检查点缺少产物：' + key)
+        issue = revision_notice(project, name, prior)
+        if issue:
+            return manual, issue
+    return manual, None
+
+
 def field_index(schemas):
     """Index only unconditional required fields; full schemas still decide validity."""
     out = {}
@@ -239,11 +298,14 @@ def revision_notice(project, stage, checkpoint):
                 action='请按原生修订流程复审当前版本并更新对应检查点，不重复提交全文，不删除旧版。')
 
 
-def stale_reviews(project):
+def stale_reviews(project, *, only=None):
+    """Resume checks both snapshots. A save only reports its own revision."""
     from film_artifacts import checked
     from lib.checkpoint import read_checkpoint
     result=[]
     for k in ('script','scene_plan'):
+        if only is not None and k != only:
+            continue
         if checked(project/('checkpoint_'+k+'.json')).is_file():
             issue=revision_notice(project,k,read_checkpoint(project.parent,project.name,k))
             if issue:
@@ -274,11 +336,10 @@ def persist(root, project, args, patch):
     result = save(project,args,patch)
     if result.get('saved') and args.get('artifact')=='script':
         result['scriptWindows']=script_windows(project)
-    if result.get('saved') and args.get('artifact') in ('script','scene_plan'):
-        for issue in stale_reviews(project):
-            if issue['stage']==args['artifact']:
-                result.update(checkpoint=issue,action=issue['action'])
-                return result
+    if result.get('saved'):
+        for issue in stale_reviews(project, only=args['artifact']):
+            result.update(checkpoint=issue,action=issue['action'])
+            return result
     if not result.get('saved') or not args.get('review'):
         return result
     stage = next((k for k,v in CANONICAL_STAGE_ARTIFACTS.items() if v==args['artifact']), None)
@@ -316,23 +377,16 @@ def checkpoint(project, args):
     if identity.get('project_id') != project.name or identity.get('pipeline_type') != flow:
         raise ValueError('项目标识不一致')
     manual = args.get('manual') is True or identity.get('checkpoint_policy') == 'manual_all'
-    for name in order[:order.index(stage)+1]:
-        path = checked(project / ('checkpoint_' + name + '.json'))
-        if path.exists() and name == stage:
-            old = read_checkpoint(project.parent, project.name, stage)
-            issue=revision_notice(project,name,old)
-            if issue:
-                return issue
-            return dict(written=False, existing=True, stage=name, status=old['status'],
-                        action='已存在原生记录，不重复写入。审批或修订须遵守原生流程。')
-        if path.exists():
-            prior = read_checkpoint(project.parent, project.name, name)
-            issue=revision_notice(project,name,prior)
-            if issue:
-                return issue
-            manual |= prior.get('checkpoint_policy') == 'manual_all'
-            if prior.get('human_approval_required') and not prior.get('human_approved'):
-                raise ValueError('请先完成上游人工确认：' + name)
+    inherited, issue = check_priors(project, flow, manifest, stage)
+    if issue:
+        return issue
+    manual |= inherited
+    path = checked(project / ('checkpoint_' + stage + '.json'))
+    if path.exists():
+        old = read_checkpoint(project.parent, project.name, stage)
+        return revision_notice(project, stage, old) or dict(
+            written=False, existing=True, stage=stage, status=old['status'],
+            action='已存在原生记录，不重复写入。审批或修订须遵守原生流程。')
     # Native code opens these files by name. Do not follow links or truncate
     # existing temp files. A pre-existing checkpoint is never overwritten.
     temp = checked(project / ('checkpoint_' + stage + '.json.tmp'))

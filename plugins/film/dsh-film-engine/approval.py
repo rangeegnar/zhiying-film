@@ -109,14 +109,21 @@ def advance(project, request):
     mode, op = request['mode'], request['op']
     require(mode in MODES and op in ('init', 'inspect', 'confirm', 'auto'), '无效制作模式或操作')
     require(read(project / '.film-session') == request['owner'].encode(), '会话与项目不符')
+    flow = read(project / '.dsh-openmontage').decode()
+    require(flow == request.get('pipeline'), '项目流程与本次登记不符')
     check_policy(project, mode, op == 'init')
-    if op == 'init':
-        return {'ok': True}
-    stage = request['stage']
     manifest = stagekit.manifest_for(project)
+    if op == 'init':
+        stages = stagekit.stage_contract(manifest) if flow == 'animated-explainer' else None
+        return dict(ok=True, pipeline=flow, stages=stages)
+    stage = request['stage']
     require(stage in get_stage_order(manifest) and stage in CANONICAL_STAGE_ARTIFACTS and
             stage != 'publish', '授权仅限本地制作')
-    flow = (project / '.dsh-openmontage').read_text()
+    if flow == 'animated-explainer':
+        inherited, issue = stagekit.check_priors(project, flow, manifest, stage)
+        if issue:
+            raise ValueError(issue['reason'])
+        require(not inherited or mode == 'manual', '上游要求人工确认')
     path = checked(project / ('checkpoint_' + stage + '.json'))
     if stage == 'compose' and op != 'confirm':
         require(not path.exists(), '已有合成记录，不能重复确认')

@@ -26,14 +26,44 @@ function worker(cfg,params,signal){
         resolve(value)
       })
     child.stdin.on('error',()=>{})
-    child.stdin.end(JSON.stringify({...params,project:cfg.id,owner:cfg.owner,mode:cfg.mode==='全自动制作'?'auto':'manual'}))
+    child.stdin.end(JSON.stringify({...params,project:cfg.id,pipeline:cfg.pipeline,owner:cfg.owner,mode:cfg.mode==='全自动制作'?'auto':'manual'}))
   })
 }
 
 export async function initialize(cfg,exec){
   modeRule(cfg.mode)
-  await worker(cfg,{op:'init'},exec.signal)
+  const {pipeline,stages}=await worker(cfg,{op:'init'},exec.signal)
+  if(pipeline!==cfg.pipeline||pipeline==='animated-explainer'&&!Object.keys(stages||{}).length)
+    throw Error('无法核实当前项目的原生阶段契约')
+  cfg.stages=stages
   cfg.prepared=true
+}
+
+// Product operations have entry points, never a second native dependency graph.
+const filmEntry={voice:'script',draft:'scene_plan',assemble:'scene_plan',preview:'scene_plan',render:'edit'}
+
+export function requireReceipts(cfg,op,args){
+  if(op==='prepare'||cfg.pipeline!=='animated-explainer')return
+  const order=Object.keys(cfg.stages)
+  const entry=Object.hasOwn(filmEntry,op)?filmEntry[op]:null
+  let target=entry
+  if(op==='checkpoint')target=args.stage
+  else if((op==='save'||op==='patch')&&args.review){
+    target=order.find(name=>cfg.stages[name].primary===args.artifact)
+    if(!target)return // Supplementary saves cannot produce a native checkpoint.
+  }else if(!entry)return
+  if(!order.includes(target)||target==='publish')throw Error('不支持此本地制作阶段')
+  // All earlier checkpoints (including non-input gates) must be from this run.
+  for(const name of order.slice(0,order.indexOf(target)+(entry?1:0))){
+    if(!cfg.done.has(name))throw Error('请先通过 Film 完成 '+name+' 及其前置阶段。')
+  }
+  return entry?undefined:target
+}
+
+export function recordReceipt(cfg,target,cp){
+  if(cp?.status!=='completed'||cp.written!==true)return
+  if(cfg.stages&&(!target||cp.stage!==target))throw Error('阶段回执不匹配')
+  cfg.done.add(cp.stage)
 }
 
 // A native user question is independent of DSH sandbox escalation (including "never").

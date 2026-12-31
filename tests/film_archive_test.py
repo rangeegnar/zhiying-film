@@ -2,9 +2,12 @@
 from pathlib import Path
 import hashlib
 import io
+import importlib.util
+import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
 import film_archive as archive
@@ -86,6 +89,43 @@ class Archive(unittest.TestCase):
         self.assertEqual(lib.private.stat().st_mode & 0o777, 0o700)
         for folder in [lib.root, dst.parent]:
             self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+
+    def test_review_reuses_only_the_verified_archive_digest(self):
+        src = Path(__file__).resolve().parents[1]/'plugins/dsh-openmontage/workflow.py'
+        spec = importlib.util.spec_from_file_location('archive_workflow', src)
+        worker = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, FILM_ENGINE_ROOT=str(self.root)), patch.object(sys, 'path', sys.path.copy()):
+            spec.loader.exec_module(worker)
+        data = packet(b'q')
+        item = self.push(data)
+        sha = hashlib.sha256(data).hexdigest()
+        movie = self.store.root/'one'/item['name']
+        project = worker.BASE/'one'
+        folder = project/'artifacts/om-review'
+        folder.mkdir(parents=True)
+        (folder/(sha[:20]+'.jpg')).write_bytes(b'fixture')
+        work = project/'working.bin'
+        work.write_bytes(data)
+        meta = dict(streams=[dict(codec_type='video', width=1920, height=1080, avg_frame_rate='30/1')],
+                    format=dict(duration='60'))
+        args = dict(needsAudio=True, sha256='untrusted', verified_sha256='untrusted')
+        with patch.object(archive, 'submit', return_value=dict(item, sha256=sha)), \
+             patch.object(worker, 'digest', wraps=worker.digest) as hashes, \
+             patch.object(worker, 'probe', return_value=meta), \
+             patch.object(worker, 'run', return_value=('', '')) as decode:
+            report = worker.preserve(args, project, work)
+            hashes.assert_called_once_with(movie)
+            self.assertEqual(report['sha256'], sha)
+            self.assertFalse(report['technical_pass'])  # missing required audio
+            self.assertTrue(report['review_sheet'].endswith(sha[:20]+'.jpg'))
+            hashes.reset_mock()
+            self.assertEqual(worker.inspect_video(args, project, movie)['sha256'], sha)
+            hashes.assert_called_once_with(movie)
+            self.assertEqual(decode.call_count, 2)
+        with patch.object(archive, 'submit', return_value=dict(item, sha256='0'*64)):
+            with self.assertRaisesRegex(ValueError, '归档内容不一致'):
+                worker.preserve(args, project, work, temporary=True)
+        self.assertEqual(work.read_bytes(), data)
 
     def test_socket_commit_is_independent_of_editable_source(self):
         server = archive.serve(self.root)
