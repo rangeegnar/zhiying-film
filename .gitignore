@@ -4,6 +4,7 @@
 /dist/
 /tools/fixtures/
 /host/archives.json
+/film-library.txt
 node_modules/
 __pycache__/
 *.py[cod]
