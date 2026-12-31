@@ -283,8 +283,9 @@ class Paper(unittest.TestCase):
         audio.parent.mkdir()
         subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','anullsrc=r=48000:cl=mono',
                         '-t','0.5',audio], check=True)
+        # Film's cloud.js emits portable, slash-separated paths on every host.
         args.update(format='1080×1920', needsAudio=True,
-                    tracks={s['id']:dict(text=s['text'], seconds=.55, file=str(audio.relative_to(self.root)))
+                    tracks={s['id']:dict(text=s['text'], seconds=.55, file=audio.relative_to(self.root).as_posix())
                             for s in sections})
         target = self.root/'silent-test.mp4'
         def run(cmd,timeout,cwd):
