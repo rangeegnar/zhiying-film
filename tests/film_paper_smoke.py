@@ -69,6 +69,24 @@ class Paper(unittest.TestCase):
         self.assertEqual(png.read_bytes(), b'broken')
         self.assertEqual(digest(self.source.read_bytes()), sha)
 
+    def test_inline_figure_numbers_map_to_ids_without_changing_cached_artwork(self):
+        self.paper()
+        with pdf.open(self.source) as doc:
+            page = doc.new_page()
+            page.insert_text((45,55),'See Fig. 2 and Figure 1. Ignore Fig. 10. PRIVATE')
+            doc.saveIncr()
+        first = self.extract()['figures']
+        index = self.root/first['index']
+        source = index.read_bytes()
+        a,b = json.loads(source)['items']
+        self.assertEqual(first['references'],{'1':dict(id=a['id'],page=1,mentions=[4]),
+                                              '2':dict(id=b['id'],page=3,mentions=[4])})
+        self.assertNotIn('PRIVATE',json.dumps(first))
+        again = self.extract()['figures']
+        self.assertTrue(again['cached'])
+        self.assertEqual(again['references'],first['references'])
+        self.assertEqual(index.read_bytes(),source)
+
     def test_no_images_and_bounded_pages(self):
         with pdf.open() as doc:
             for _ in range(3):

@@ -101,6 +101,7 @@ def extract(src,proj):
         texts=[];sparse=[]
         for i,page in enumerate(doc,1):
             t=page.get_text('text',sort=True)
+            film_figures.note_mentions(figures.get('references'),t,i)
             texts.append('--- Page '+str(i)+' ---\n'+t)
             if len(t.strip())<20:sparse.append(i)
     body='\n\n'.join(texts).encode()
