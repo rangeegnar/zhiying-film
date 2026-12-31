@@ -1,0 +1,302 @@
+"""Optional native-library checks: python -IB tests/film_paper_smoke.py (no account)."""
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import pymupdf as pdf
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'plugins/dsh-openmontage'))
+import film_figures
+from film_artifacts import digest
+
+
+class Paper(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.p = self.root/'projects'/'fixture'
+        for folder in ('artifacts', 'input', 'hyperframes'):
+            (self.p/folder).mkdir(parents=True)
+        self.source = self.p/'input'/'test.pdf'
+
+    def paper(self):
+        with pdf.open() as doc:
+            for _ in range(2):
+                page = doc.new_page(width=400, height=500)
+                pix = pdf.Pixmap(pdf.csRGB, (0, 0, 120, 96), False)
+                pix.set_rect(pix.irect, (232, 30, 35))
+                page.insert_image((60, 40, 360, 280), pixmap=pix)
+                page.insert_text((60, 305), 'Figure 1. Raster')
+            page = doc.new_page(width=400, height=500)
+            page.draw_rect((85, 90, 315, 215), color=None, fill=(0, .2, 1))
+            page.insert_text((85, 241), 'Fig. 2: Vector')
+            page.set_rotation(90)
+            doc.save(self.source)
+
+    def extract(self):
+        with patch.dict(os.environ, FILM_ENGINE_ROOT=str(self.root)):
+            import workflow
+        with patch.object(workflow, 'ROOT', self.root), patch.object(workflow, 'BASE', self.p.parent):
+            return workflow.extract(self.source, self.p)
+
+    def test_readonly_pdf_contact_sheet_and_reuse(self):
+        self.paper()
+        sha = digest(self.source.read_bytes())
+        paper = self.extract()
+        info = paper['figures']
+        self.assertEqual(paper['sha256'], sha)
+        self.assertEqual(info['count'], 2)  # repeated raster removed
+        self.assertEqual(info['skipped'], 0)
+        self.assertIn('Fig. 2', (self.root/paper['text']).read_text())
+        self.assertTrue((self.root/info['sheet']).is_file())
+        items = json.loads((self.root/info['index']).read_bytes())['items']
+        self.assertEqual([(x['kind'], x['page']) for x in items], [('image', 1), ('vector', 3)])
+        self.assertEqual(items[0]['caption'], 'Figure 1. Raster')
+        self.assertEqual(items[1]['caption'], 'Fig. 2: Vector')
+        self.assertLess(items[1]['width'], items[1]['height'])
+        with patch.object(film_figures, '_extract', side_effect=AssertionError):
+            self.assertTrue(self.extract()['figures']['cached'])
+        png = self.p/items[0]['file']
+        png.write_bytes(b'broken')
+        self.assertTrue(self.extract()['figures']['unavailable'])
+        self.assertEqual(png.read_bytes(), b'broken')
+        self.assertEqual(digest(self.source.read_bytes()), sha)
+
+    def test_no_images_and_bounded_pages(self):
+        with pdf.open() as doc:
+            for _ in range(3):
+                page = doc.new_page()
+                page.insert_text((45, 55), 'Only text')
+            doc.save(self.source)
+        with patch.object(film_figures, 'MAX_PAGES', 1):
+            paper = self.extract()
+        self.assertEqual(paper['pages'], 3)
+        self.assertEqual(paper['figures']['limit'], 'pages')
+        self.assertEqual(paper['figures']['count'], 0)
+        self.assertNotIn('sheet', paper['figures'])
+
+    def mixed(self):
+        self.paper()
+        index = self.root/self.extract()['figures']['index']
+        items = json.loads(index.read_bytes())['items']
+        scenes = [dict(id=str(n), start_seconds=n, end_seconds=n+1) for n in range(5)]
+        sections = [dict(scene, text='Fixture') for scene in scenes]
+        shots = [dict(id=s['id'],background='#001122',layers=[]) for s in scenes]
+        shots[0].update(figure=items[0]['id'])
+        shots[1].update(figure=items[1]['id'],background='#030303')
+        shots[2].update(figure=items[0]['id'],figureBox=[100,100,600,400])
+        shots[3]['layers']=[dict(color='#FFFFFF',move=[0,10,300,200],path='M0 0 L8 0 0 8 Z')]
+        shots[4].update(figure=items[1]['id'],layers=[
+            dict(label='label',move=[30,80,90,80],color='#ffee88')])
+        return sections,scenes,dict(duration=5,format='1920×1080',shots=shots,needsAudio=False)
+
+    def test_draft_real_ffmpeg_mixed_shots(self):
+        import film_draft
+        sections,scenes,args = self.mixed()
+        target = self.root/'draft.mp4'
+        def run(cmd,timeout,cwd):
+            subprocess.run(cmd, cwd=cwd, timeout=timeout, check=True)
+        hashes = film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
+        self.assertEqual(len(hashes),2)
+        def pixel(t):
+            return subprocess.check_output(['ffmpeg','-v','error','-ss',str(t),'-i',target,
+                '-frames:v','1','-vf','crop=2:2:960:540','-pix_fmt','rgb24','-f','rawvideo','-'])[:3]
+        red,blue,small,plain,annotated = map(pixel,(.4,1.4,2.4,3.4,4.4))
+        self.assertGreater(red[0],200)
+        self.assertGreater(min(blue[2],annotated[2]),230)
+        self.assertLess(max(small+plain),65)
+        args['shots'][0]['figure']='../x'
+        with self.assertRaises(ValueError):
+            film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
+
+    def test_editable_seed_reuses_enhances_and_rebuilds(self):
+        import film_refine
+        import film_figures
+        from film_assemble import assemble
+        sections, scenes, args = self.mixed()
+        assets = film_figures.selected(self.p, args['shots'])
+        hashes = {k:v[0]['sha256'] for k,v in assets.items()}
+        seed = film_refine.save_motion(self.p,'rough-v1.mp4',sections,scenes,args,hashes)
+        source = json.loads(seed.read_bytes())
+        a,b = list(assets)
+        request = dict(fromRough='rough-v1.mp4',blocks=[
+            dict(id='detail1',source='<circle id="mark" cx="50" cy="50" r="10"/>'),
+            dict(id='rebuild2',source='<rect id="fresh" width="100%" height="100%" fill="green"/>'),
+            dict(id='rebuild5',source='<rect width="100%" height="100%" fill="navy"/>')])
+        cli = Path(shutil.which('hyperframes')).parent
+        import workflow
+        def install(req):
+            with patch.object(workflow,'BASE',self.p.parent):
+                return film_refine.install(self.p,req,source,sections,scenes,cli)
+        for invalid in ('voice','scene1','detail2','rebuild2','rebuild0','rebuild6'):
+            with self.assertRaises(ValueError):
+                install(dict(request,blocks=request['blocks']+[dict(id=invalid,source='bad')]))
+        source['figureHashes'][a]='f'*64
+        with self.assertRaises(ValueError):
+            install(request)
+        source['figureHashes'][a]=hashes[a]
+        result = install(request)
+        dest = self.p/'hyperframes'
+        html = (dest/'index.html').read_text()
+        self.assertIn('id="mark"',html)
+        self.assertIn('id="fresh"',html)
+        self.assertIn('data-start="1"',html)
+        self.assertIn('Fixture',html)
+        self.assertEqual(html.count(a+'.png'),2)
+        self.assertEqual((dest/(a+'.png')).read_bytes(),assets[a][1])
+        self.assertFalse((dest/(b+'.png')).exists())
+        self.assertNotIn(b+'.png',html)
+        self.assertNotIn('>label</text>',html)
+        self.assertTrue(assemble(self.p,dict(revision='stale',blocks=[]))['conflict'])
+        changed = request['blocks'][1]['source'].replace('green','olive')
+        update = dict(revision=result['revision'],blocks=[dict(id='rebuild2',source=changed)])
+        self.assertTrue(assemble(self.p,update)['published'])
+        self.assertEqual((dest/'index.html').read_text(),html.replace('green','olive'))
+
+    def test_inherited_figure_survives_edits_until_last_reference_is_removed(self):
+        import film_refine
+        from film_assemble import assemble
+        sections, scenes, args = self.mixed()
+        import workflow
+        images = film_figures.selected(self.p, args['shots'])
+        a, b = images
+        hashes = {k:v[0]['sha256'] for k,v in images.items()}
+        data = film_refine.save_motion(self.p,'rough-v1.mp4',sections,scenes,args,hashes)
+        req = dict(fromRough='rough-v1.mp4', blocks=[
+            dict(id='rebuild2', source='<rect/>'), dict(id='rebuild5', source='<circle/>')])
+        dest = self.p/'hyperframes'
+        png = dest/(a+'.png')
+        state = self.p/'.film-drafts/assembly.json'
+        cli = Path(shutil.which('hyperframes')).parent
+        with patch.object(workflow, 'BASE', self.p.parent):
+            first = film_refine.install(self.p,req,json.loads(data.read_bytes()),sections,scenes,cli)
+            self.assertEqual(workflow.composition(self.p), dest)
+            original = (dest/'index.html').read_bytes()
+            self.assertEqual(original.count((a+'.png').encode()), 2)
+            previous = state.read_bytes()
+            png.write_bytes(images[b][1])  # a different, valid PNG at the same path
+            look = dict(revision=first['revision'], blocks=[dict(id='look',source='.sub{color:white}')])
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(self.p, look)
+            with patch.object(workflow,'run',side_effect=AssertionError('started external tool')):
+                with self.assertRaisesRegex(ValueError, '论文图'):
+                    workflow.preview(dict(times=[1]), self.p)
+                with self.assertRaisesRegex(ValueError, '论文图'):
+                    workflow.render(dict(needsAudio=False), self.p, self.p/'renders/test.mp4')
+            self.assertEqual(state.read_bytes(), previous)
+            self.assertEqual((dest/'index.html').read_bytes(), original)
+            self.assertEqual(png.read_bytes(), images[b][1])
+            self.assertEqual(film_figures.load(self.p,a)[1], images[a][1])
+            png.write_bytes(images[a][1])
+            changed = assemble(self.p, look)
+            one = assemble(self.p, dict(revision=changed['revision'],
+                           blocks=[dict(id='scene1',source='<svg>')]))
+            self.assertEqual(json.loads(state.read_bytes())['figureHashes'], {a:hashes[a]})
+            png.unlink()
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                workflow.composition(self.p)
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(self.p, dict(revision=one['revision'],blocks=[],figureIds=[a]))
+            self.assertFalse(png.exists())
+            assemble(self.p, dict(revision=one['revision'],blocks=[dict(id='scene3',source='<svg>')]))
+            self.assertFalse(json.loads(state.read_bytes()).get('figureHashes'))
+            self.assertEqual(workflow.composition(self.p),dest)
+
+    def test_old_assembly_uses_the_index_not_the_current_copy_as_its_baseline(self):
+        from film_assemble import assemble
+        _,_,args = self.mixed()
+        import workflow
+        key = args['shots'][0]['figure']
+        other = args['shots'][1]['figure']
+        dest = self.p/'hyperframes'
+        state = self.p/'.film-drafts/assembly.json'
+        block = dict(id='custom', source=f'<img src="{key}.png">')
+        assemble(self.p,dict(blocks=[block],figureIds=[key]))
+        legacy = json.loads(state.read_bytes())
+        del legacy['figureHashes']
+        state.write_text(json.dumps(legacy))
+        with patch.object(workflow,'BASE',self.p.parent):
+            self.assertEqual(workflow.composition(self.p),dest)
+            (dest/(key+'.png')).write_bytes(film_figures.load(self.p,other)[1])
+            for pattern in ('figures','figures-f1-*.json','.film-drafts'):
+                with self.subTest(omitted=pattern), tempfile.TemporaryDirectory(dir=self.p.parent) as folder:
+                    project = Path(folder).resolve()
+                    shutil.copytree(self.p,project,dirs_exist_ok=True,ignore=shutil.ignore_patterns(pattern))
+                    if pattern == '.film-drafts':
+                        # No Film assembly state: a hand-written composition is not ours to bind.
+                        self.assertEqual(workflow.composition(project),project/'hyperframes')
+                        continue
+                    with patch.object(workflow,'run',side_effect=AssertionError('started external tool')):
+                        with self.assertRaisesRegex(ValueError,'论文图'):
+                            workflow.preview(dict(times=[1]),project)
+                        with self.assertRaisesRegex(ValueError,'论文图'):
+                            workflow.render(dict(needsAudio=False),project,project/'renders/test.mp4')
+                    with self.assertRaisesRegex(ValueError,'论文图'):
+                        assemble(project,dict(blocks=[],revision=digest(state.read_bytes())))
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                workflow.composition(self.p)
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(self.p,dict(blocks=[],revision=digest(state.read_bytes())))
+            # A legacy project with no surviving reference is still editable.
+            changed = dict(id='custom',source='<div>original artwork</div>')
+            assemble(self.p,dict(blocks=[changed],revision=digest(state.read_bytes())))
+            self.assertEqual(workflow.composition(self.p),dest)
+
+    def test_candidate_budget(self):
+        self.paper()
+        with patch.object(film_figures, 'MAX_IMAGES', 1):
+            report = self.extract()['figures']
+        self.assertEqual((report['count'], report['limit']), (1, 'count'))
+
+    def test_free_composition_can_use_a_figure_without_a_draft(self):
+        from film_assemble import assemble
+        _,_,args = self.mixed()
+        key = args['shots'][0]['figure']
+        target = self.p/'hyperframes'/(key+'.png')
+        data = film_figures.load(self.p,key)[1]
+        blocks = [dict(id='custom',source=f'<img src="{key}.png">')]
+        with self.assertRaises(ValueError):
+            assemble(self.p,dict(figureIds=['../input/test.pdf'],blocks=blocks))
+        self.assertFalse(target.exists())
+        result = assemble(self.p,dict(figureIds=[key],blocks=blocks))
+        self.assertTrue(result['published'])
+        self.assertEqual(target.read_bytes(),data)
+        target.write_bytes(b'hand-edited')
+        with self.assertRaisesRegex(ValueError, '论文图'):
+            assemble(self.p,dict(revision=result['revision'],blocks=[]))
+        with self.assertRaises(ValueError):
+            assemble(self.p,dict(revision=result['revision'],figureIds=[key],blocks=blocks))
+        self.assertEqual(target.read_bytes(),b'hand-edited')
+
+    def test_figure_inputs_keep_audio_stream_and_portrait_duration(self):
+        import film_draft
+        sections,scenes,args = self.mixed()
+        args['shots'][2].pop('figureBox')
+        audio = self.p/'assets/audio'/('cloud-'+'0'*28+'.mp3')
+        audio.parent.mkdir()
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','anullsrc=r=48000:cl=mono',
+                        '-t','0.5',audio], check=True)
+        args.update(format='1080×1920', needsAudio=True,
+                    tracks={s['id']:dict(text=s['text'], seconds=.55, file=str(audio.relative_to(self.root)))
+                            for s in sections})
+        target = self.root/'silent-test.mp4'
+        def run(cmd,timeout,cwd):
+            subprocess.run(cmd, cwd=cwd, timeout=timeout, check=True)
+        film_draft.produce(self.p,sections,scenes,args,'ffmpeg',run,target)
+        meta = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
+            'stream=codec_type,width,height,duration','-of','json',target]))
+        video,audio = meta['streams']
+        self.assertEqual((video['width'],video['height'],audio['codec_type']),(1080,1920,'audio'))
+        for track in (video,audio):
+            self.assertAlmostEqual(float(track['duration']),5,delta=.05)
+
+
+if __name__ == '__main__':
+    unittest.main()

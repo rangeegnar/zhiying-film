@@ -119,7 +119,7 @@ def timed(records, duration, *, continuous):
     need(not continuous or last==duration*100,'分镜应覆盖完整目标片长')
 
 
-def frame_layers(layers, library, w, h, exact):
+def frame_layers(layers, library, w, h, exact, *, on_figure=False):
     """Fit a shot as a group, never rescale objects independently or on every frame."""
     prepared, xs, ys = [], [], []
     for layer in layers:
@@ -141,6 +141,11 @@ def frame_layers(layers, library, w, h, exact):
                 v = values[axis::2]
                 points.extend((min(pos[axis::2])+min(v), max(pos[axis::2])+max(v)))
         prepared.append((layer,art))
+    if on_figure:
+        # Callouts use absolute coordinates so they stay aligned to the paper.
+        for layer,art in prepared:
+            yield layer,art,layer['move']
+        return
     need(xs and max(xs)>min(xs) and max(ys)>min(ys),'镜头需要有面积的图形')
     scale = 1 if exact else min(.80*w/(max(xs)-min(xs)), .52*h/(max(ys)-min(ys)), 10)
     ox = w*.5-(min(xs)+max(xs))*scale/2
@@ -151,6 +156,22 @@ def frame_layers(layers, library, w, h, exact):
             pos = [round(n*scale + (ox if i%2==0 else oy)) for i,n in enumerate(pos)]
             art = re.sub(r'-?\d+',lambda m:str(round(int(m[0])*scale)),art)
         yield layer,art,pos
+
+
+def figure_layout(shot, dims, w, h):
+    """One fit shared by FFmpeg and the editable SVG; reserve the lower 15%."""
+    box = shot.get('figureBox', [round(.05*w), round(.06*h), round(.90*w), round(.74*h)])
+    need(isinstance(box,list) and len(box)==4 and all(type(v) is int for v in box),
+         'figureBox 应为 [左,上,宽,高] 整数坐标')
+    x,y,bw,bh = box
+    need(min(x,y)>=0 and min(bw,bh)>=32 and x+bw<=w and y+bh<=h*.85,
+         '论文图越界或遮挡底部字幕区')
+    # Keep annotated plots stationary. Give a standalone figure a slow entrance.
+    dy = 0 if shot.get('layers') else min(bh//12, h//80)
+    scale = min(bw/dims[0], (bh-dy)/dims[1])
+    fw,fh = [int(n*scale)//2*2 for n in dims]
+    need(min(fw,fh)>=2, '论文图纵横比异常')
+    return x+(bw-fw)//2, y+(bh-dy-fh)//2, fw, fh, dy
 
 
 def instructions(sections, scenes, args):
@@ -186,13 +207,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for name,a,b in timed(scenes,duration,continuous=True):
         shot = designs.get(name)
         need(shot, '缺少镜头：'+name)
-        layers = shot['layers']
-        need(1<=len(layers)<=32, '每镜应含 1–32 层')
+        layers = shot.get('layers', [])
+        paper = 'figure' in shot
+        need(paper or 'figureBox' not in shot, 'figureBox 需要论文图 ID')
+        need(isinstance(layers,list) and len(layers)<=32 and (paper or layers), '无图时需 1–32 层')
         bg = rgb(shot['background'])
-        if bg!=rgb(shots[0]['background']):
+        if not paper and bg!=rgb(shots[0]['background']):
             emit(0,a,b,r'{\pos(0,0)\p1\c'+bg+'}'+f'm 0 0 l {w} 0 {w} {h} 0 {h}')
         motion = False
-        framed = frame_layers(layers, library, w, h, shot.get('exact',False))
+        framed = frame_layers(layers, library, w, h, shot.get('exact',False), on_figure=paper)
         for i,(layer,art,pos) in enumerate(framed,1):
             color = rgb(layer['color'])
             move = r'\move(' + ','.join(map(str,pos)) + ')'
@@ -205,7 +228,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 need(type(size) is int and 18<=size<=220 and 0<len(label)<=80,'标注过长或字号超限')
                 body = r'\fs' + str(size) + '}' + label
             emit(i,a,b,'{'+move+r'\c'+color+body)
-        need(motion, '请为每个镜头设计有意义的图形运动：'+name)
+        need(paper or motion, '请为每个镜头设计有意义的图形运动：'+name)
 
     clips = []
     tracks = args.get('tracks') or {}
@@ -224,8 +247,38 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return ''.join(lines),clips
 
 
+def _figure_inputs(cmd, scenes, args, figures, offset):
+    """Names, filters and timings are generated locally, never copied from PDF text."""
+    w,h = SIZES[args['format']]
+    draws = {shot['id']:shot for shot in args['shots']}
+    streams = {}
+    for n, key in enumerate(figures, offset):
+        streams[key] = n
+        cmd += ['-protocol_whitelist','file','-f','image2','-pattern_type','none',
+                '-c:v','png','-i', key+'.png']
+    filters = []
+    src = '[0:v]'
+    for i,(name,a,b) in enumerate(timed(scenes,args['duration'],continuous=True)):
+        shot = draws[name]
+        if 'figure' not in shot:
+            continue
+        key = shot['figure']
+        x,y,fw,fh,dy = figure_layout(shot,figures[key][2],w,h)
+        active = f"enable='gte(t,{a/100})*lt(t,{b/100})'"
+        bg = shot['background'][1:]  # rgb() validated this before building filters
+        filters.extend([
+            f'[{streams[key]}:v]scale={fw}:{fh}[img{i}]',
+            f'{src}drawbox=w=iw:h=ih:c=0x{bg}:t=fill:{active}[bg{i}]',
+            f"[bg{i}][img{i}]overlay=x={x}:y='{y}+{dy}*(t-{a/100})/{(b-a)/100}':{active}[v{i}]"
+        ])
+        src = f'[v{i}]'
+    return filters+[src+'ass=story.ass[outv]']
+
+
 def produce(project, sections, scenes, args, ffmpeg, run, output):
+    from film_figures import selected
     art,clips = instructions(sections, scenes, args)
+    figures = selected(project, args['shots'])
     duration=args['duration']
     w,h=SIZES[args['format']]
     background = args['shots'][0]['background'][1:]
@@ -238,15 +291,25 @@ def produce(project, sections, scenes, args, ffmpeg, run, output):
              filename==f.relative_to(project.parent.parent).as_posix(), '仅允许本项目缓存配音')
         cmd += ['-protocol_whitelist','file','-f','mp3','-i',f]
         audio.append(f'[{i}:a]aresample=48000,adelay={start*10}:all=1[a{i}]')
-    cmd += ['-filter_threads','2','-vf','ass=story.ass','-map','0:v']
     if clips:
         inputs=''.join(f'[a{i}]' for i in range(1,len(clips)+1))
         audio.append(inputs+f'amix=inputs={len(clips)}:normalize=0,apad=whole_dur={duration}[vo]')
-        cmd += ['-filter_complex',';'.join(audio),'-map','[vo]','-c:a','aac','-b:a','192k']
+    if figures:
+        video = _figure_inputs(cmd, scenes, args, figures, 1+len(clips))
+        cmd += ['-filter_complex_threads','2','-filter_complex',';'.join(video+audio),'-map','[outv]']
+    else:
+        cmd += ['-filter_threads','2','-vf','ass=story.ass','-map','0:v']
+        if clips:
+            cmd += ['-filter_complex',';'.join(audio)]
+    if clips:
+        cmd += ['-map','[vo]','-c:a','aac','-b:a','192k']
     cmd += ['-c:v','libx264','-preset','veryfast','-threads','4','-crf','18',
             '-pix_fmt','yuv420p','-movflags','+faststart','-n',output]
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp)/'story.ass').write_text(art, encoding='utf-8')
+        for key,(_,data,_) in figures.items():
+            (Path(tmp)/(key+'.png')).write_bytes(data)
         run(cmd, max(60, duration*2), Path(tmp))
     folder=checked(project/'artifacts/rough')
     write(folder/(output.stem+'.ass'),art.encode())
+    return {key:entry['sha256'] for key,(entry,_,_) in figures.items()}

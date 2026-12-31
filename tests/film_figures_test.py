@@ -1,0 +1,133 @@
+"""Geometry and file contracts; no native engine or private PDF required."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/dsh-openmontage'))
+import film_figures as figures
+
+
+class Candidates(unittest.TestCase):
+    def test_two_columns_keep_own_captions_axes_and_bounds(self):
+        marks = [('fill-image', (20, 55, 260, 190)),
+                 ('stroke-path', (340, 45, 340, 190)),
+                 ('stroke-path', (340, 190, 580, 190)),
+                 ('stroke-path', (350, 70, 570, 155)),
+                 ('fill-image', (0, 0, 28, 26))]
+        text = [(20, 203, 230, 221, 'Fig. 1. First', 0, 0),
+                (320, 193, 359, 201, '0 ms', 1, 0),
+                (315, 216, 561, 235, '图 2：结果', 2, 0)]
+        left, right = figures.regions(600, 800, marks, text)
+        self.assertEqual(left['caption'], 'Fig. 1. First')
+        self.assertEqual(right['caption'], '图 2：结果')
+        self.assertLess(right['bbox'][0], 320)
+        self.assertGreater(right['bbox'][3], 201)
+        self.assertLess(right['bbox'][3], 216)
+        self.assertEqual([left['kind'], right['kind']], ['image', 'vector'])
+
+    def test_not_a_page_background_or_a_link(self):
+        self.assertEqual(figures.regions(600, 800, [
+            ('fill-path', (0, 0, 600, 800)), ('fill-text', (2, 10, 440, 80)),
+            ('fill-image', (15, 10, 20, 13))], []), [])
+        item, = figures.regions(600, 800, [('fill-image', (0, 0, 600, 800))], [])
+        self.assertEqual(item['kind'], 'page')
+        self.assertFalse(item['caption'])
+        self.assertEqual(item['bbox'], [0, 0, 600, 800])
+
+    def test_caption_can_be_above_and_is_not_a_filename(self):
+        item, = figures.regions(400, 640, [('fill-image', (42, 140, 310, 325))],
+                                [(44, 105, 290, 121, 'Figure 3. ../example', 0, 0)])
+        self.assertEqual(item['caption'], 'Figure 3. ../example')
+        self.assertGreater(item['bbox'][1], 121)
+
+
+class AssetIsolation(unittest.TestCase):
+    def test_partial_legacy_restore_requires_both_sources_or_removing_the_reference(self):
+        from film_assemble import assemble, pending
+        from film_artifacts import digest
+        stem = 'f1-'+'b'*16
+        key = stem+'-01'
+        for remaining in ('artifacts/figures-'+stem+'.json', 'assets/figures/'+key+'.png'):
+            with self.subTest(remaining=remaining), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp).resolve()
+                html = project/'hyperframes/index.html'
+                state = project/'.film-drafts/assembly.json'
+                block = dict(id='art', source=f'<img src="{key}.png">')
+                first = assemble(project, dict(blocks=[block]))
+                self.assertNotIn('figureHashes',json.loads(state.read_bytes()))
+                present = project/remaining
+                present.parent.mkdir(parents=True)
+                present.write_bytes(b'{}')
+                copy = html.parent/(key+'.png')
+                copy.write_bytes(b'not the source')
+                with self.assertRaisesRegex(ValueError, '恢复.*移除'):
+                    pending(project,verify=True)
+                with self.assertRaisesRegex(ValueError, '恢复.*移除'):
+                    assemble(project,dict(blocks=[], revision=first['revision']))
+                self.assertEqual(digest(state.read_bytes()),first['revision'])
+                self.assertEqual(digest(html.read_bytes()),first['published'])
+                changed = dict(id='art',source='<svg/>')
+                assemble(project,dict(blocks=[changed],revision=first['revision']))
+                self.assertFalse(pending(project,verify=True))
+                self.assertEqual(copy.read_bytes(),b'not the source')
+                self.assertEqual(present.read_bytes(),b'{}')
+
+    def test_explicit_references_from_rows_are_pinned_once_across_draft_and_publish(self):
+        from film_assemble import assemble
+        from film_artifacts import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve()
+            key = 'f1-'+'a'*16+'-01'
+            data = b'verified image bytes'
+            asset = (dict(sha256=digest(data)), data, (10,10))
+            block = dict(id='art',source='<img src="{{0}}.png">',rows=[[key],[key]])
+            with patch.object(figures,'load',return_value=asset) as load:
+                draft = assemble(project,dict(blocks=[block],figureIds=[key,key],draft=True))
+                load.assert_called_once_with(project,key)
+            png = project/'hyperframes'/(key+'.png')
+            state = project/'.film-drafts/assembly.json'
+            self.assertEqual(json.loads(state.read_bytes())['figureHashes'], {key:digest(data)})
+            png.write_bytes(b'changed')
+            publish = dict(blocks=[], revision=draft['revision'])
+            with self.assertRaisesRegex(ValueError, '论文图'):
+                assemble(project,publish)
+            self.assertFalse((project/'hyperframes/index.html').exists())
+            self.assertEqual(digest(state.read_bytes()), draft['revision'])
+            png.write_bytes(data)
+            with patch.object(figures,'read',wraps=figures.read) as reads:
+                published = assemble(project,publish)
+                self.assertEqual(sum(call.args[0]==png for call in reads.call_args_list),1)
+            png.unlink()
+            replaced = dict(id='art', source='<svg/>')
+            updated = assemble(project,dict(blocks=[replaced],revision=published['revision']))
+            self.assertTrue(updated['published'])
+            self.assertFalse(json.loads(state.read_bytes()).get('figureHashes'))
+
+    def test_id_never_selects_a_path_or_a_corrupted_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp).resolve()
+            for value in ('../other.png', 'https://example.org', 'f1-1234-01', None, 'f1-'+'a'*16+'-01'):
+                with self.assertRaises(ValueError):
+                    figures.load(p, value)
+            stem = 'f1-' + 'b'*16
+            key = stem + '-01'
+            (p/'artifacts').mkdir()
+            (p/'assets/figures').mkdir(parents=True)
+            index = p/'artifacts'/('figures-'+stem+'.json')
+            png = p/'assets/figures'/(key+'.png')
+            png.write_bytes(b'not a figure')
+            index.write_text(json.dumps(dict(source_sha256='b'*64, items=[
+                dict(id=key, file='../../out.png', sha256='0'*64)])))
+            with self.assertRaises(ValueError):
+                figures.load(p, key)
+            png.unlink()
+            png.symlink_to(index)
+            with self.assertRaises(ValueError):
+                figures.load(p, key)
+
+
+if __name__ == '__main__':
+    unittest.main()

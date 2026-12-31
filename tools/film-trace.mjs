@@ -19,6 +19,14 @@ export function profile(rows,now=Date.now()){
       const ms=time-step
       t.modelMs+=ms
       if(ms>=30000)t.slow.push({step:t.steps,ms,output:d.usage?.outputTokens})
+      // Sum only reported counts, never infer a bill from context length.
+      const fields=['inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens']
+      const valid=k=>Number.isSafeInteger(d.usage?.[k])&&d.usage[k]>=0
+      if(!valid('inputTokens')||!valid('outputTokens'))t.usageMissing=(t.usageMissing||0)+1
+      for(const k of fields)if(valid(k)){
+        t.tokens??={}
+        t.tokens[k]=(t.tokens[k]||0)+d.usage[k]
+      }
       t.lastContext=d.usage?.totalTokens
       t.cacheRead=d.usage?.cacheReadTokens
       step=null
@@ -37,15 +45,27 @@ export function profile(rows,now=Date.now()){
       if(text.includes('/tmp/dsh-spill-')&&text.includes('Use read with offset/limit'))t.spills++
       let result
       if(/^\s*\{/.test(text))try{result=JSON.parse(text)}catch{}
+      const figures=result?.paper?.figures
+      if(!t.paperFigures&&Number.isSafeInteger(figures?.count)&&Number.isSafeInteger(figures?.elapsed_ms))
+        t.paperFigures={count:figures.count,cached:figures.cached===true,elapsedMs:figures.elapsed_ms}
       if(result?.protected===true&&Number.isSafeInteger(result.version)&&result.technical_pass===true){
         if(t.firstPlayableMs==null)t.firstPlayableMs=time-t.start
-        if(result.rough===false&&t.firstRefinedMs==null)t.firstRefinedMs=time-t.start
+        if(result.rough===true&&t.firstRoughMs==null){
+          t.firstRoughMs=time-t.start
+          if(t.tokens)t.tokensToRough={...t.tokens}
+        }
+        if(result.rough===false&&t.firstRefinedMs==null){
+          t.firstRefinedMs=time-t.start
+          if(t.tokens)t.tokensToCut={...t.tokens}
+        }
       }
       if(result?.saved===true&&result.validated===true&&call?.patches?.has(msg.toolCallId))t.patchesSaved++
       const validation=(result?.draft===true&&Array.isArray(result.issues))||/jsonschema\.exceptions\.ValidationError:|"status"\s*:\s*"needs_patch"/.test(text)
       const cp=result?.checkpoint??result
       if(cp?.status==='awaiting_human')t.awaitingApproval=true
       if(cp?.status==='completed')t.awaitingApproval=false
+      if(cp?.stage==='compose'&&cp.written===true&&cp.status==='completed'&&t.firstRefinedMs!=null)
+        t.reviewedMs??=time-t.start
       const failedStage=cp?.written===false && !!cp.reason
       if(failedStage)t.stageErrors++
       if(validation)t.validation++
