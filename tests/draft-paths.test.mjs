@@ -81,6 +81,14 @@ if(process.env.FILM_TEST_ROOT)test('composer normalizes relative lines, curves a
   assert.equal(line.path,'M 1 2 L 8 2 L 8 11 L 1 11 Z')
   assert.deepEqual(ref,{use:'icon'})
   assert.equal(arc.path,'M 0 0 C 0 -5.52285 4.47715 -10 10 -10 C 15.52285 -10 20 -5.52285 20 0 Z')
+  for(const close of ['Z','z'])for(const tail of ['h-100v-100z','c-10 30 -30 20 -100 0z']){
+    const start='M100 100h100v100'+close
+    const path=start+tail
+    const expected=convert(start+'M100 100'+tail)
+    assert.equal(convert(path).replace('Z ','Z M 100 100 '),expected)
+    assert.equal(draftPaths({symbols:{art:path},shots:[]}).symbols.art,convert(path))
+  }
+  assert.throws(()=>convert('M100 100h100v100z m-100 0h100v30z'),/M/)
   for(const path of ['M8190 0h3v2z','M0 0Q3 3 5Z','M0 0'+'h1v1'.repeat(320)+'z'])
     assert.throws(()=>convert(path),/shots\[0\]\.layers\[0\]\.path/)
 })

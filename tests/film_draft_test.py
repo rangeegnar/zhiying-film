@@ -107,6 +107,31 @@ class Draft(unittest.TestCase):
         self.assertEqual((parts[0][0],parts[-1][1]),(100,900))
         self.assertTrue(all(x[1]==y[0] for x,y in zip(parts,parts[1:])))
 
+    def test_closepath_restarts_at_subpath_origin_in_ass_and_editable_svg(self):
+        from film_refine import build
+        start='M100 100 L200 100 200 200 Z'
+        self.assertEqual(draft.path_data(start),'m 100 100 l 200 100 200 200')
+        for tail in ('L0 100 0 0 Z','C90 130 70 120 0 100 L0 0 Z'):
+            implicit=start+' '+tail
+            explicit=start+' M100 100 '+tail
+            expected=draft.path_data(explicit)
+            for field in ('path','symbols'):
+                with self.subTest(tail=tail,field=field):
+                    sections,scenes,args=design()
+                    if field=='path':
+                        layer=args['shots'][0]['layers'][0]
+                        del layer['use']
+                        layer['path']=implicit
+                    else:
+                        args['symbols']['marker']=implicit
+                    art,_=draft.instructions(sections,scenes,args)
+                    self.assertIn(expected,art)
+                    parts,_=build(sections,scenes,args)
+                    seed=expected.translate(str.maketrans('mlb','MLC'))
+                    self.assertIn('<path d="'+seed+'"/>',parts['scene1'])
+        self.assertEqual(draft.path_data('M2 3 L8 9 M4 5 6 7 Z Z L9 8 Z'),
+                         'm 2 3 l 8 9 m 4 5 l 6 7 m 4 5 l 9 8')
+
     def test_editable_base_inherits_geometry_captions_and_timing(self):
         from film_refine import build
         sections,scenes,args=design()

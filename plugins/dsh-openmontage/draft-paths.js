@@ -8,7 +8,7 @@ function geometry(value,field){
   if(typeof value!=='string'||value.length>4096)
     throw Error(field+' 需要 4096 字符内的 SVG 路径，可用 symbols 复用图形')
   if(!/^\s*M[MLCZlczHhVvQqAa0-9,\s.+-]+$/.test(value)||/[a-zA-Z,]\s*,|,\s*(?:[a-zA-Z]|$)/.test(value))
-    throw Error(field+' 只接受以 M 开始的路径数据，不含标签或样式')
+    throw Error(field+' 只接受路径数据，移笔须用大写 M，不含标签或样式')
   const number=/[+-]?(?:[0-9]*\.)?[0-9]+/g
   if(/[.+-]/.test(value.replace(number,''))||value.match(number)?.some(n=>Math.abs(Number(n))>8192))
     throw Error(field+' 需要有效数字，坐标范围 ±8192')

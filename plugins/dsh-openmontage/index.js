@@ -66,7 +66,7 @@ const defs = [
         color:{type:'string',required:true,description:'#RRGGBB'},
         move:{type:'array',required:true,items:{type:'integer'},description:'[起点x,起点y,终点x,终点y] 左上角像素，无论文图时每镜至少一个不同于背景的图形有运动'},
         use:{type:'string',description:'引用 symbols 的图形名，与 path、label 三选一'},
-        path:{type:'string',description:'填充图形，局部 SVG 路径以 M 开头，支持 L C Z 和 H V Q A，后续命令可小写。原路径与转换后各限 4096 字符。'},
+        path:{type:'string',description:'填充图形，局部 SVG 路径。移笔须用大写 M，绘制支持 L C Z H V Q A 及其小写形式。原路径与转换后各限 4096 字符。'},
         label:{type:'string',description:'画面短标注，不重复字幕'},size:{type:'integer',description:'标注字号 18–220'}
       }}}
     }}}
