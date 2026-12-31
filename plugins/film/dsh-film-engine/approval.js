@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
+import {requireVoiceFit} from './timing.js'
 
 const adapter=fileURLToPath(new URL('./approval.py',import.meta.url))
 const labels={research:'研究',proposal:'视觉方案',script:'脚本',scene_plan:'分镜',assets:'素材',edit:'剪辑',compose:'成片终审'}
@@ -57,6 +58,7 @@ export function requireReceipts(cfg,op,args){
   for(const name of order.slice(0,order.indexOf(target)+(entry?1:0))){
     if(!cfg.done.has(name))throw Error('请先通过 Film 完成 '+name+' 及其前置阶段。')
   }
+  if(target==='scene_plan'&&cfg.voice)requireVoiceFit(cfg)
   return entry?undefined:target
 }
 
@@ -84,6 +86,11 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
   modeRule(cfg.mode)
   if(cfg.stopped||cfg.waiting||!cfg.prepared||!Object.hasOwn(labels,stage))throw Error('当前项目不能确认此阶段')
   const request={stage,review,movie:cfg.movie}
+  if(stage==='script'&&cfg.voice)request.voice=true
+  if(stage==='scene_plan'&&cfg.voice&&cfg.pipeline==='animated-explainer'){
+    requireVoiceFit(cfg)
+    request.scriptStamp=cfg.scriptStamp
+  }
   if(cp.previous){
     if(stage!=='script'||cp.previous!==cfg.scriptStamp||!cp.revision||!cfg.done.delete(stage))
       throw Error('本次脚本复审回执不匹配')
@@ -120,6 +127,10 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
     if(result?.stage!==stage||result.status!=='completed')throw Error('未能核实本阶段审批结果')
     if(stage==='script'){
       cfg.scriptStamp=result.scriptStamp
+      cfg.voiceSlots=result.voiceSlots
+      // Do not carry measurements across approvals. The provider's MP3 cache stays intact.
+      delete cfg.tracks
+      delete result.voiceSlots
       delete result.scriptStamp
     }
     return result

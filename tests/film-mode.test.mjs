@@ -142,3 +142,49 @@ test('Film operations require their own entry checkpoint and its full prefix',()
   assert.throws(()=>requireReceipts(cfg,'render',{}),/assets/)
   assert.throws(()=>requireReceipts(cfg,'checkpoint',{stage:'compose'}),/assets/)
 })
+
+for(const mode of ['全自动制作','人工确认'])test(mode+': scene entry needs a fresh, matching voice check',async()=>{
+  const cfg={id:'qa',mode,prepared:true,pipeline:'animated-explainer',voice:true,
+    stages:{script:{primary:'script'},scene_plan:{primary:'scene_plan'}},done:new Set()}
+  const exec={signal:AbortSignal.timeout(2000),concludeTurn(){assert.fail()}}
+  const ctx={userQuestions:{ask:async({questions:[{id}]})=>({answers:[{id,selected:['确认并继续']}]})}}
+  const approve=async(stamp,previous)=>{
+    const cp=await resolveGate(ctx,cfg,exec,{stage:'script',previous,revision:stamp},'QA',
+      async(_,req)=>req.op==='inspect'?{stamp,summary:'QA'}:{stage:'script',status:'completed',
+        written:true,scriptStamp:stamp,voiceSlots:[{id:'a',text:'fixture',startMs:0,endMs:1200},
+          {id:'b',text:stamp,startMs:1200,endMs:2400}]})
+    assert.equal(cp.voiceSlots,undefined)
+    recordReceipt(cfg,'script',cp)
+  }
+  const gates=[()=>requireReceipts(cfg,'save',{artifact:'scene_plan',review:'QA'}),
+    ()=>requireReceipts(cfg,'patch',{artifact:'scene_plan',review:'QA'}),
+    ()=>requireReceipts(cfg,'checkpoint',{stage:'scene_plan'})]
+  const blocked=re=>gates.forEach(fn=>assert.throws(fn,re))
+  await approve('v1')
+  blocked(/openmontage_voice/)
+  const {measureVoice}=await import('../plugins/film/dsh-film-engine/timing.js')
+  const measure=(segments,seconds=1,fail=false)=>measureVoice(cfg,{segments},exec.signal,
+    async()=>({blocked:fail,segments:segments.map(({id})=>fail?{id,status:'failed'}:{id,file:'cache.mp3',seconds})}))
+  const a={id:'a',text:'fixture'},b={id:'b',text:'v1'}
+  await measure([a,b])
+  gates.forEach(fn=>assert.doesNotThrow(fn))
+  await approve('v2','v1')
+  blocked(/openmontage_voice/)
+  await assert.rejects(measure([b]),/已确认/)
+  await measure([a],2)
+  blocked(/openmontage_voice/)
+  await measure([{...b,text:'v2'}])
+  blocked(/800/)
+  await measure([a],1.2)
+  gates.forEach(fn=>assert.doesNotThrow(fn))
+  await measure([a],1,true)
+  blocked(/openmontage_voice/)
+  const pending=measureVoice(cfg,{segments:[a]},exec.signal,async()=>{
+    await approve('v3','v2')
+    return {segments:[{id:'a',file:'old.mp3',seconds:1}]}
+  })
+  await assert.rejects(pending,/脚本已变更/)
+  assert.equal(cfg.tracks,undefined)
+  blocked(/openmontage_voice/)
+  assert.doesNotThrow(()=>requireReceipts({...cfg,voice:false},'checkpoint',{stage:'scene_plan'}))
+})

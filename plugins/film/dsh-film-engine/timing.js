@@ -31,6 +31,46 @@ export function slotReport(segments, windows){
     note:'按最近保存的脚本分段检查，不代表审批。总时长有余量不等于每段均合适。未改动任何内容或时间。'}}
 }
 
+// The caller cannot author a measurement. Collect partial calls only within
+// one approved script and keep the cloud cache available for unchanged text.
+export async function measureVoice(cfg,params,signal,speak){
+  const stamp=cfg.scriptStamp,slots=cfg.voiceSlots
+  if(cfg.pipeline==='animated-explainer'){
+    if(!stamp||!slots?.length)throw Error('缺少已确认的脚本分段，不能配音。')
+    for(const {id,text} of params.segments){
+      if(!slots.some(s=>s.id===id&&s.text===text.trim()))
+        throw Error('配音 ID 和原文须与已确认的脚本一致，请核对 '+id)
+    }
+  }
+  if(cfg.measuring)throw Error('当前配音仍在核验，请等待结果。')
+  cfg.measuring=true
+  try{
+    const out=await speak(cfg,params,signal)
+    if(stamp!==cfg.scriptStamp||slots!==cfg.voiceSlots)throw Error('脚本已变更，请重新调用 openmontage_voice。')
+    cfg.tracks??=Object.create(null)
+    for(const [i,seg] of out.segments.entries()){
+      delete cfg.tracks[seg.id]
+      if(seg.file)cfg.tracks[seg.id]={...seg,text:params.segments[i].text.trim()}
+    }
+    return {...out,...slotReport(out.segments,slots||cfg.windows)}
+  }finally{cfg.measuring=false}
+}
+
+export function requireVoiceFit(cfg){
+  const slots=cfg.voiceSlots
+  if(cfg.measuring||!cfg.scriptStamp||!slots?.length||new Set(slots.map(s=>s.id)).size!==slots.length)
+    throw Error('请先用 openmontage_voice 核验已确认脚本的全部分段。')
+  const tracks=slots.map(s=>cfg.tracks?.[s.id])
+  const missing=slots.filter((s,i)=>{
+    const t=tracks[i]
+    return !t?.file||t.id!==s.id||t.text!==s.text||!Number.isFinite(t.seconds)||t.seconds<=0
+  })
+  if(missing.length)throw Error('分镜前请用 openmontage_voice 核验当前脚本：'+missing.map(s=>s.id).join('、'))
+  const {conflicts}=slotReport(tracks,slots).slotCheck
+  if(conflicts.length)throw Error('配音超时：'+conflicts.map(s=>s.id+' 超出 '+s.overMs+'ms').join('、')+
+    '。请修订脚本或时码，重新审批后用 openmontage_voice 复核。')
+}
+
 // Track handles belong to a single live Film turn. After a restart the
 // on-disk cache may still exist, but the new turn has not verified it yet.
 export function draftTracks({voice,tracks}){

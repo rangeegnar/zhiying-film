@@ -84,7 +84,7 @@ class FilmApproval(unittest.TestCase):
         saved = self.a.stagekit.persist(Path(ROOT), self.p, args, True)
         self.assertEqual(saved['checkpoint']['status'], 'revision_required')
         self.assertEqual(old, path.read_bytes())
-        update = dict(review=args['review'], previous=receipt['scriptStamp'], revision=saved['revision'])
+        update = dict(review=args['review'], previous=receipt['scriptStamp'], revision=saved['revision'], voice=True)
         self.assertEqual(update['previous'], self.a.digest(old))
         op = 'inspect' if mode == 'manual' else 'auto'
         for bad in [dict(previous='other'),dict(revision='other'),dict(review=' ')]:
@@ -101,6 +101,10 @@ class FilmApproval(unittest.TestCase):
         else:
             result = self.call(mode, op, 'script', **update)
         self.assertEqual(result['scriptStamp'], self.a.digest(path.read_bytes()))
+        sections = json.loads(path.read_bytes())['artifacts']['script']['sections']
+        self.assertEqual(result['voiceSlots'], [
+            dict(id=s['id'], startMs=round(s['start_seconds']*100)*10,
+                 endMs=round(s['end_seconds']*100)*10, text=s['text'].strip()) for s in sections])
         self.assertNotEqual(update['previous'], result['scriptStamp'])
         self.assertTrue(any(f.read_bytes() == old for f in (self.p/'history').glob('checkpoint_script_*.json')))
         self.assertEqual(json.loads(path.read_bytes())['review']['summary'], args['review'])
@@ -117,7 +121,12 @@ class FilmApproval(unittest.TestCase):
         for stage, name in [('script','script'),('scene_plan','scene_plan'),('assets','asset_manifest')]:
             result = self.save(name)
             self.assertEqual(result['checkpoint']['status'], 'awaiting_human')
-            receipt = self.complete(mode, stage)
+            kw = {}
+            if stage == 'scene_plan':
+                with self.assertRaisesRegex(ValueError, '脚本检查点'):
+                    self.call(mode, 'inspect' if mode=='manual' else 'auto', stage, scriptStamp=receipt['scriptStamp'])
+                kw['scriptStamp'] = self.a.digest((self.p/'checkpoint_script.json').read_bytes())
+            receipt = self.complete(mode, stage, **kw)
             if stage == 'script':
                 self.revise_before_scenes(mode, receipt)
         edits = dict(self.sample('edit_decisions'), render_runtime='remotion')

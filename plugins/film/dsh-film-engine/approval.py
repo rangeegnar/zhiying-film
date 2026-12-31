@@ -161,6 +161,9 @@ def advance(project, request):
         if issue:
             raise ValueError(issue['reason'])
         require(not inherited or mode == 'manual', '上游要求人工确认')
+        if stage == 'scene_plan' and 'scriptStamp' in request:
+            require(request['scriptStamp'] == digest(read(project / 'checkpoint_script.json')),
+                    '配音核验对应的脚本检查点已变化')
     path = checked(project / ('checkpoint_' + stage + '.json'))
     if 'previous' in request:
         reopen_script(project, request, manifest, path)
@@ -196,6 +199,11 @@ def advance(project, request):
     result = dict(written=True, stage=stage, status='completed', approval_source=auth['source'])
     if stage == 'script':
         result['scriptStamp'] = digest(read(path))
+        if request.get('voice') and flow == 'animated-explainer':
+            # Private worker response only. Never use timings from an unreviewed save.
+            sections = docs['script']['sections']
+            result['voiceSlots'] = [dict(slot, text=row['text'].strip())
+                                    for slot, row in zip(stagekit.section_windows(sections), sections)]
     if stage == 'proposal':
         data = encode(docs['proposal_packet'])
         write(project / 'artifacts' / 'proposal_packet.json', data)

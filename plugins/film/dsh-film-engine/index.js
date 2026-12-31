@@ -6,7 +6,7 @@ import {writeFile,realpath} from 'node:fs/promises'
 import {join} from 'node:path'
 // Session-scoped adapter for the existing local OpenMontage tool provider.
 // No changes to the native profile bundles or to the engine's Python workflow.
-import {slotReport,draftTracks} from './timing.js'
+import {measureVoice,draftTracks} from './timing.js'
 import {AgentToolRegistry} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js'
 import {apply as collect} from '../../dsh-openmontage/index.js'
 export const name='film-engine'
@@ -81,13 +81,7 @@ export function apply(ctx){
       const target=requireReceipts(cfg,op,args)
       if(op==='voice'){
         if(!cfg.voice)throw new Error('本次配音未启用。')
-        const out=await speak(cfg,params,exec.signal)
-        cfg.tracks??=Object.create(null)
-        for(const [i,seg] of out.segments.entries()){
-          delete cfg.tracks[seg.id]
-          if(seg.file)cfg.tracks[seg.id]={...seg,text:params.segments[i].text.trim()}
-        }
-        return {...out,...slotReport(out.segments,cfg.windows)}
+        return measureVoice(cfg,params,exec.signal,speak)
       }
       if(op==='preview')params.duration=cfg.duration
       if(op==='draft')params.tracks=draftTracks(cfg)
