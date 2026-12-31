@@ -46,7 +46,7 @@ def files_at_head():
         require(meta.split()[0] in ('100644','100755'), 'Link/submodule not permitted: ' + name)
         require(path.parts[0] in {'.github','app','docs','host','plugins','profiles','tests','themes','tools'}
                 or name in {'.gitattributes','.gitignore','LICENSE','README.md','BUILDING.md','start.cmd','start.sh',
-                            'CHANGELOG.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md'},
+                            'AGENTS.md','CHANGELOG.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md'},
                 'Review new source path: ' + name)
         require(not (set(path.parts) & {'node_modules','fixtures','__pycache__','sessions','projects'})
                 and not path.name.startswith('.env')
