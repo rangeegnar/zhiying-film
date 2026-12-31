@@ -130,6 +130,24 @@ def load(project, key):
     return entry, data, (w, h)
 
 
+def selected(project, shots):
+    """Resolve each distinct reference once per draft or refinement."""
+    result = {}
+    used = 0
+    for shot in shots:
+        if 'figure' not in shot:
+            continue
+        key = shot['figure']
+        if not isinstance(key, str):
+            raise ValueError('论文图 ID 应为字符串')
+        if key not in result:
+            result[key] = load(project, key)
+            used += len(result[key][1])
+            if used > MAX_BYTES or len(result) > MAX_IMAGES:
+                raise ValueError('单片论文图超出候选预算')
+    return result
+
+
 def _sheet(project, items):
     import pymupdf as pdf
     with pdf.open() as thumbs:

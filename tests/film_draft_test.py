@@ -30,6 +30,27 @@ class Draft(unittest.TestCase):
             self.assertIn(r'\move(0,25,260,25)',text)
             self.assertFalse(audio)
 
+    def test_figure_layout_reserves_captions_and_keeps_aspect(self):
+        sections,scenes,args=design()
+        shot=args['shots'][0]
+        shot.update(figure='f1-0123456789abcdef-01', layers=[])
+        for size,(w,h) in draft.SIZES.items():
+            args['format']=size
+            art,_=draft.instructions(sections,scenes,args)
+            self.assertIn('怎么会听到两次',art)
+            for dims in ((640,480),(480,640)):
+                x,y,cw,ch,dy=draft.figure_layout(shot,dims,w,h)
+                self.assertTrue(0<=x and x+cw<=w and 0<=y<=y+dy and y+dy+ch<=h*.85)
+                self.assertAlmostEqual(cw/ch,dims[0]/dims[1],delta=.012)
+        shot['layers']=[dict(label='A',move=[45,40,45,40],color='#445566')]
+        self.assertIn('}A',draft.instructions(sections,scenes,args)[0])
+        for box in ([0,0,10], [1,1,False,80], [-1,0,30,90], [0,100,400,1900]):
+            with self.assertRaises(ValueError):
+                draft.figure_layout(dict(shot,figureBox=box),(120,120),1920,1080)
+        shot.pop('figure')
+        with self.assertRaises(ValueError):
+            draft.instructions(sections,scenes,args)
+
     def test_fit_preserves_relative_motion(self):
         sections,scenes,a=design()
         a['shots'][0].pop('exact')

@@ -353,14 +353,14 @@ def draft(args,p):
     sections,scenes=film_draft.approved(p)
     tmp=local(p/'renders'/('draft-'+uuid.uuid4().hex+'.mp4'),BASE)
     try:
-        film_draft.produce(p,sections,scenes,args,BIN/'ffmpeg',run,tmp)
+        figures = film_draft.produce(p,sections,scenes,args,BIN/'ffmpeg',run,tmp)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
     result=preserve(args,p,tmp,'rough',temporary=True)
     if result['rough']:
         from film_refine import save_motion
-        path=save_motion(p,result['name'],sections,scenes,args)
+        path=save_motion(p,result['name'],sections,scenes,args,figures)
         result.update(source=rel(path),fromRough=result['name'])
     return dict(result,next_step='初稿已归档。核对抽帧后继续精修。HyperFrames 首次编排用 fromRough 继承初稿。')
 

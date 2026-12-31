@@ -83,10 +83,12 @@ for(const clip of document.querySelectorAll('.clip')){
     return out, clips
 
 
-def save_motion(project,name,sections,scenes,args):
+def save_motion(project,name,sections,scenes,args,figures=None):
     folder=project/'artifacts/rough'
     path=folder/(name+'.json')
     chosen={k:args[k] for k in ('format','duration','shots','symbols','needsAudio') if k in args}
+    if figures:
+        chosen['figureHashes'] = figures
     tracks={}
     hashes={}
     if args.get('needsAudio'):

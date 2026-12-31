@@ -57,9 +57,11 @@ const defs = [
       id:{type:'string',required:true,description:'对应 scene_plan 的镜头 id，每镜一项'},
       background:{type:'string',required:true,description:'#RRGGBB 背景色'},
       exact:{type:'boolean',description:'默认小图形整组自适应安全区；保持绝对构图或特写时指定 true'},
-      layers:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
+      figure:{type:'string',description:'可选，paper.figures 索引中的本项目图片 ID；不能传路径。无图时照常自由绘制。'},
+      figureBox:{type:'array',items:{type:'integer'},description:'可选 [左,上,宽,高]，单位像素。默认等比居中，底部留 15% 字幕区。'},
+      layers:{type:'array',description:'原创图层。引用 figure 时可省略，叠加标注使用绝对坐标。无图时必填。',items:{type:'object',additionalProperties:false,properties:{
         color:{type:'string',required:true,description:'#RRGGBB'},
-        move:{type:'array',required:true,items:{type:'integer'},description:'[起点x,起点y,终点x,终点y] 左上角像素，每镜至少一个不同于背景的图形有运动'},
+        move:{type:'array',required:true,items:{type:'integer'},description:'[起点x,起点y,终点x,终点y] 左上角像素，无论文图时每镜至少一个不同于背景的图形有运动'},
         use:{type:'string',description:'引用 symbols 的图形名，与 path、label 三选一'},
         path:{type:'string',description:'填充图形，局部坐标 SVG 绝对命令 M L C Z'},
         label:{type:'string',description:'画面短标注，不重复字幕'},size:{type:'integer',description:'标注字号 18–220'}
