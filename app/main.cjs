@@ -28,6 +28,11 @@ if(fs.existsSync(logfile)&&fs.statSync(logfile).size>260000)fs.renameSync(logfil
 function log(s){
   s=String(s).replace(/(\?token=|dsh-auth-|bearer |api[_-]?key[=:]|cookie:).*/ig,'[private]').slice(0,260)
   fs.appendFileSync(logfile,new Date().toISOString()+' '+s+'\n')
+  if(qa&&native&&/^(TEST (?:PASS|FAILED|METRIC)|ERROR |Host |Desktop|Start |\[film-|\[openmontage\])/.test(s)){
+    const dir=path.join(product,'checks')
+    fs.mkdirSync(dir,{recursive:true})
+    fs.appendFileSync(path.join(dir,'native-ui.log'),s.split('\n')[0]+'\n')
+  }
 }
 function fail(message){
   if(ending||quitting)return
@@ -152,6 +157,7 @@ function menu(){
   ]))
 }
 async function run(){
+  if(native&&qa)log('Desktop test starting')
   appearance=preferences(store,qa,process.argv)
   log('Start '+app.getVersion()+' / '+process.versions.electron)
   const ses=session.fromPartition('persist:studio')

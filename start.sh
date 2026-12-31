@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-usage() { echo 'Usage: bash start.sh [--setup | --doctor | --help]   macOS also: --verify, --smoke or --docker [--setup | --doctor]'; }
-mac=tools/native/macos.sh
+usage() { echo 'Usage: bash start.sh [--native (Linux) | --docker (macOS)] [--setup | --doctor | --smoke | --verify | --help]'; }
+mac=tools/native/posix.sh
+if [[ ${1:-} == --native && $(uname -sm) == 'Linux x86_64' ]]; then
+  shift
+  exec bash tools/native/posix.sh linux-x64 "$@"
+fi
 if [[ ${1:-} == --docker && $(uname -s) == Darwin ]]; then
   mac=tools/bootstrap/macos.sh
   shift
@@ -11,7 +15,7 @@ if (( $# > 1 )); then usage; exit 2; fi
 case ${1:-} in
   --help) usage; exit 0 ;;
   ''|--setup|--doctor) ;;
-  --verify|--smoke) [[ $(uname -s) == Darwin && $mac == tools/native/macos.sh ]] || { usage; exit 2; } ;;
+  --verify|--smoke) [[ $(uname -s) == Darwin && $mac == tools/native/posix.sh ]] || { usage; exit 2; } ;;
   *) usage; exit 2 ;;
 esac
 case "$(uname -s):$(uname -m)" in

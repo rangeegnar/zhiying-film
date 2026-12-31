@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -21,7 +20,9 @@ from download import fetch, digest, desktop
 
 PINS = json.loads((COMMON/'manifest.json').read_bytes())
 TARGETS = json.loads((HERE/'manifest.json').read_bytes())
+TARGETS['linux-x64'] = {k:PINS['downloads'][k] for k in ('python.tgz','node.tgz','ffprobe.tgz','ffmpeg.whl','chrome.zip')}
 WIN = sys.platform == 'win32'
+MAC = sys.platform == 'darwin'
 
 
 def run(*args, **kw):
@@ -37,7 +38,7 @@ def extract_exe(archive, suffix, dest):
 
 
 def unzip_browser(archive, dest):
-    if not WIN:
+    if MAC:
         run('/usr/bin/ditto', '-x', '-k', archive, dest)
     else:
         with zipfile.ZipFile(archive) as z:
@@ -98,8 +99,9 @@ def build(target, dest):
     run(sys.executable, '-I', '-m', 'venv', dest/'env', env=env)
     py = dest / ('env/Scripts/python.exe' if WIN else 'env/bin/python')
     pip = [py, '-I', '-m', 'pip', '--disable-pip-version-check', '--isolated']
+    requirements=(COMMON if target=='linux-x64' else HERE)/'requirements.txt'
     run(*pip, 'install', '--cache-dir', CACHE/'pip', '--only-binary=:all:', '--no-compile',
-        '--require-hashes', '--find-links', CACHE/'wheels', '-q', '-r', HERE/'requirements.txt', env=env)
+        '--require-hashes', '--find-links', CACHE/'wheels', '-q', '-r', requirements, env=env)
     run(*pip, 'check', env=env)
     print('Installing DSH, HyperFrames and Remotion...')
     npm = dest/'npm/package/bin/npm-cli.js'
@@ -136,8 +138,8 @@ def fingerprint():
 
 def provision(target, doctor):
     desktop(DESKTOP, PINS, target, doctor)
-    if WIN:
-        exe = DESKTOP/target/'electron.exe'
+    if not MAC:
+        exe = DESKTOP/target/('electron.exe' if WIN else 'electron')
     else:
         folder = DESKTOP/target
         exe = folder/'Electron.app/Contents/MacOS/Electron'
@@ -186,7 +188,7 @@ def main():
     for option in ['setup','doctor','verify','smoke']:
         group.add_argument('--'+option, action='store_true')
     opt = ap.parse_args()
-    if WIN != (opt.target=='win32-x64') or (not WIN and sys.platform!='darwin'):
+    if not opt.target.startswith(sys.platform+'-'):
         ap.error('Bootstrap target does not match OS')
     guard = CACHE/'install.lock'
     sys.path.insert(0,str(ROOT/'host'))
@@ -204,8 +206,16 @@ def main():
     cmd = [exe,ROOT/'app','--film-native']
     if opt.verify:
         log = ROOT/'checks/ui.log'
+        progress=ROOT/'checks/native-ui.log'
+        offset=progress.stat().st_size if progress.exists() else 0
         before = log.stat().st_size if log.exists() else 0
-        run(*cmd,'--verify-zhiying',cwd=ROOT)
+        result=subprocess.run([*cmd,'--verify-zhiying','--disable-gpu'],cwd=ROOT,timeout=180)
+        if progress.exists():
+            print(progress.read_bytes()[offset:].decode('utf8','replace')[:2400])
+        if log.exists():
+            for line in log.read_bytes()[before:].decode('utf8','replace').splitlines():
+                if line.startswith(('PASS ','FAILED ','SKIP ','METRIC ')):print(line[:160])
+        result.check_returncode()
         if not log.exists() or not log.read_bytes()[before:].rstrip().endswith(b'PASS VERIFY'):
             raise RuntimeError('Desktop verification failed; see checks/ui.log')
         print('PASS VERIFY')

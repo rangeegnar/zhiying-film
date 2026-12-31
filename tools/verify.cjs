@@ -32,15 +32,18 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  const actions=menu.items.flatMap(m=>m.submenu.items).filter(m=>m.type!=='separator')
  const shortcuts=actions.map(m=>m.accelerator||m.role).filter(Boolean)
  step('MENU visible='+main.isMenuBarVisible()+' autoHide='+main.isMenuBarAutoHide()+' shortcuts='+shortcuts.join(','))
- assert.equal(main.isMenuBarVisible(),false,'Top menu still visible')
+ const mac=process.platform==='darwin'
+ if(!mac)assert.equal(main.isMenuBarVisible(),false,'Top menu still visible')
  for(const binding of ['Ctrl+Shift+O','Alt+F4','Ctrl+R','undo','redo','copy','paste','cut','selectall','zoomin','zoomout','resetzoom','togglefullscreen']){
    assert(actions.some(m=>[m.accelerator,m.role].some(k=>k?.toLowerCase()===binding.toLowerCase())),binding)
  }
- wc.sendInputEvent({type:'keyDown',keyCode:'Alt',modifiers:['alt']})
- wc.sendInputEvent({type:'keyUp',keyCode:'Alt'})
- await delay(180)
- assert(!main.isMenuBarVisible())
- step('PASS menu hidden; Alt does not reveal it; accelerator and editing roles retained')
+ if(!mac){
+   wc.sendInputEvent({type:'keyDown',keyCode:'Alt',modifiers:['alt']})
+   wc.sendInputEvent({type:'keyUp',keyCode:'Alt'})
+   await delay(180)
+   assert(!main.isMenuBarVisible())
+   step('PASS menu hidden; Alt does not reveal it; accelerator and editing roles retained')
+ }else step('PASS macOS global menu, accelerator and editing roles retained')
  assert(!menu.items.flatMap(m=>[m,...m.submenu.items]).some(m=>m.label.includes('知映')))
  step('PASS stock name and native menu')
  const theme=!flags.includes('--without-theme')

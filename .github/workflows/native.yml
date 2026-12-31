@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, macos-15-intel, ubuntu-24.04]
+        os: [windows-2025, macos-latest, macos-15-intel, ubuntu-24.04]
     timeout-minutes: 28
     runs-on: ${{ matrix.os }}
     steps:
@@ -42,15 +42,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap python3-yaml fontconfig libgtk-3-0t64 libasound2t64 libnss3 libgbm1 libxss1
-          bash start.sh --setup
-          bash start.sh --doctor
-          /usr/bin/python3 -IB tools/qa_runtime.py --runs 1
+          bash start.sh --native --setup
+          bash start.sh --native --doctor
+          bash start.sh --native --smoke
       - name: Offline tests and public source allowlist
         if: runner.os == 'Linux' && !cancelled()
         run: |
           python3 -m venv .test-env
           .test-env/bin/python -m pip install --only-binary=:all: -r tests/requirements-ci.txt
-          export PATH="$PWD/cache/clone/linux-x64:$PATH"
+          export PATH="$(dirname "$(find "$PWD/cache/native" -path '*/bin/node' -type f | head -1)"):$PATH"
           .test-env/bin/python -IB tools/check_offline.py
           .test-env/bin/python -IB tools/package_release.py --preview --output "$RUNNER_TEMP/film-preview"
           cd "$RUNNER_TEMP/film-preview"

@@ -141,6 +141,8 @@ def launch(state, base, files, opt, secret, archive, port):
              '--no-open','--host','127.0.0.1','--port',str(port)]
     if WIN:
         command=[sys.executable,'-IB','-X','utf8',HOST/'windows_worker.py',*command]
+    elif sys.platform=='linux':
+        command=[sys.executable,'-IB',HOST/'linux_worker.py',*writable,tmp,'--',*command]
     else:
         # Fail closed on hosts without the macOS seatbelt runner.
         allowed=' '.join('(subpath '+json.dumps(str(p),ensure_ascii=False)+')' for p in [*writable,tmp])
@@ -241,7 +243,7 @@ if __name__=='__main__':
     os.umask(0o077)
     ap=argparse.ArgumentParser()
     ap.add_argument('--state',type=Path)
-    ap.add_argument('--target',choices=['win32-x64','darwin-x64','darwin-arm64'],required=True)
+    ap.add_argument('--target',choices=['win32-x64','darwin-x64','darwin-arm64','linux-x64'],required=True)
     for x in ('smoke','test','fresh-docs','without-theme','without-intro'):
         ap.add_argument('--'+x,action='store_true')
     args=ap.parse_args()

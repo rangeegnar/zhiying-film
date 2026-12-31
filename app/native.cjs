@@ -3,7 +3,7 @@ const fs=require('node:fs'), path=require('node:path'), os=require('node:os')
 
 function runtime(product,qa){
   const target=process.platform+'-'+process.arch
-  if(!['darwin-arm64','darwin-x64','win32-x64'].includes(target))throw Error('Unsupported native desktop')
+  if(!['darwin-arm64','darwin-x64','win32-x64','linux-x64'].includes(target))throw Error('Unsupported native desktop')
   const cache=path.join(product,'cache','native')
   const receipt=JSON.parse(fs.readFileSync(path.join(cache,target+'.json'),'utf8'))
   if(!receipt.base.startsWith(target+'-')||!/^[a-z0-9-]+$/.test(receipt.base))throw Error('Invalid native runtime')
@@ -13,7 +13,8 @@ function runtime(product,qa){
     if(!p.startsWith(base+path.sep)||!fs.statSync(p).isFile())throw Error('Run --setup again')
     return p
   }
-  const parent=process.platform==='win32'?process.env.LOCALAPPDATA:path.join(os.homedir(),'Library','Application Support')
+  const parent=process.platform==='win32'?process.env.LOCALAPPDATA:process.platform==='linux'?
+    path.join(os.homedir(),'.local','share'):path.join(os.homedir(),'Library','Application Support')
   const state=qa?fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'film-native-'))):
     path.resolve(parent,'ZhiYingFilm','Native')
   const root=path.join(state,'studio')
