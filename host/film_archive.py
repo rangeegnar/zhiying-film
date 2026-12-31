@@ -135,6 +135,13 @@ class Receive(socketserver.StreamRequestHandler):
             token = getattr(self.server, 'token', None)
             if token and not hmac.compare_digest(self.rfile.readline(96), token.encode()+b'\n'):
                 raise ValueError('invalid sender')
+            renderer = getattr(self.server, 'renderer', None)
+            if token and renderer and self.rfile.peek(1).startswith(b'!'):
+                from native_render import PREFIX
+                if self.rfile.readline(64) != PREFIX:
+                    raise ValueError('invalid render protocol')
+                self.connection.settimeout(95)
+                return renderer(self.rfile, self.wfile)
             data = self.server.library.receive(self.rfile)
         except (ValueError, OSError):
             data = dict(error='archive rejected')

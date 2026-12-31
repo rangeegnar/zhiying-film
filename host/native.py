@@ -135,7 +135,10 @@ def launch(state, base, files, opt, secret, archive, port):
         HYPERFRAMES_NO_OPTIONAL_INSTALL='1',HYPERFRAMES_NO_CAPTURE_DOTENV='1',
         HYPERFRAMES_NO_ORPHAN_CLEANUP='1',HYPERFRAMES_NO_WARM_CHECK='1',
         REMOTION_DISABLE_TELEMETRY='1',DO_NOT_TRACK='1',npm_config_offline='true')
-    if opt.smoke:env['FILM_NATIVE_SMOKE']='1'
+    if opt.smoke:
+        env['FILM_NATIVE_SMOKE']='1'
+        if sys.platform!='linux' or os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY') or os.getenv('FILM_BROWSER_PROBE')=='1':
+            env['FILM_BROWSER_PROBE']='1'
     command=[files['node'],HOST/'native-entry.mjs',files['dsh'],'web','--patch',state/'desktop.yml',
              '--no-open','--host','127.0.0.1','--port',str(port)]
     if WIN:
@@ -182,12 +185,14 @@ def supervise(child, state, opt, port):
     required={'[film-studio] native right tab registered','[film-guard] per-composer controls enabled',
               '[film-command] /film registered','[film-engine] cloud voice',
               '[openmontage] tools registered: 11'}
-    end=time.monotonic()+(270 if opt.smoke else 150)
+    end=time.monotonic()+(480 if opt.smoke else 150)
     try:
-        while child.poll() is None:
+        while True:
             if not ready and time.monotonic()>end:raise TimeoutError('DSH boot timeout')
             try:line=lines.get(timeout=1)
-            except queue.Empty:continue
+            except queue.Empty:
+                if child.poll() is not None:break
+                continue
             if line is None:break
             if opt.smoke:
                 required={prefix for prefix in required if not line.startswith(prefix)}
@@ -229,6 +234,8 @@ def run(state,opt):
         secret=secrets.token_urlsafe(40)
         archive=film_archive.serve_native(state/'studio',secrets.token_urlsafe(40))
         try:
+            from native_render import Renderer
+            archive.renderer=Renderer(files)
             api=gateway.serve_native(profile,secret,opt.test)
             try:
                 with socket.socket() as s:

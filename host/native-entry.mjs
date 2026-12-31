@@ -24,9 +24,11 @@ if(env.FILM_NATIVE_SMOKE){
     throw Error('Engine checks: '+JSON.stringify(details.error||details.available))
   console.log('[film-native] PASS confined preparation, archive denial and engine inventory')
   const check=spawnSync(env.FILM_PYTHON,['-IB','-X','utf8',join(env.FILM_HOST_DIR,'native_check.py')],
-    {encoding:'utf8',windowsHide:true,timeout:90000})
+    {encoding:'utf8',windowsHide:true,timeout:320000})
   if(check.error||check.status)throw Error('Media smoke: '+String(check.error||check.stderr).slice(-500))
   console.log('[film-native] PASS native FFmpeg, review, archive and video write denial')
+  if(env.FILM_BROWSER_PROBE)console.log('[film-native] PASS sandboxed browser snapshot and blank MP4 encode')
+  else console.log('[film-native] SKIP browser: use FILM_BROWSER_PROBE=1 or a desktop session')
 }
 process.argv.splice(1,1)
 const {runCli}=await import(pathToFileURL(process.argv[1]))

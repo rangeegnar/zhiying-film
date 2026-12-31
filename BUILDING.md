@@ -26,6 +26,14 @@ Windows 使用支持本地脚本的系统 PowerShell、本地 NTFS 短路径（�
 
 校内路由由 Host 读取当前系统的 `CHATECNU_API_KEY`，或当前用户主目录的 `.config/zhiying-film/ecnu.env` 中的 `OPENAI_API_KEY`，无需把密钥写进启动脚本。回环网关使用 18783 端口和每次启动的临时令牌，端口占用请先退出其他实例。原生写限制分别用 Windows 低完整性进程、macOS sandbox-exec 和 Linux Landlock 实现。仅对制片进程验证归档拒写，**不提供虚拟机级读隔离或网络隔离**。仅运行可信插件，不要导入不可信脚本；需要原隔离策略时使用回退入口。
 
+### 原生渲染与验收边界
+
+DSH 继续使用受限写入权限。Chrome 的沙箱需要独立初始化：原生模式的 HyperFrames 校验、快照、渲染由普通用户权限的 Host 在每次新建的临时目录运行。接口只接受受限的静态文件、操作类型和抽帧时间，不接收系统命令、环境变量或宿主机路径。使用固定的 CLI 和浏览器，强制开启 Chrome 沙箱，不传入模型凭证。仅处理可信来源的编排；这不是针对恶意 HTML 的虚拟机。
+
+将素材放在项目的 `hyperframes/` 下。脚本内联到 HTML，独立 JS 文件只支持与自带版本逐字节匹配的 `gsap.min.js`。目录不支持软链接、Node 模块、可执行文件或任意配置脚本；一次最多 2048 个输入文件、合计 2 GiB。原始工作目录与归档路径不会交给渲染命令。
+
+原生 `--smoke` 在 Windows、Mac 以及有图形会话的 Linux 上还会截取空白测试页并输出 1 秒空白 MP4，检查浏览器与编码器能否协同工作。Linux 无桌面时明确报告跳过浏览器；在支持 Chromium 沙箱的主机可用 `FILM_BROWSER_PROBE=1 bash start.sh --native --smoke` 强制检查。这与生成真实影片、测试模型权限是不同的验收项。
+
 ## 原生在线安装包
 
 在干净 Git 提交上使用 Python 3.11+：`python -IB tools/native/build.py windows macos linux`。Windows EXE 需在 Windows x64 上用 .NET Framework 编译器生成；其他系统可单独指定 `macos linux`。输出 `dist/native/` 下以提交号命名的安装器及同名 `.sha256`。这些是未签名的本地预览包，不是 Release。Mac 和 Linux 解压后执行安装脚本；加 `--setup` 可只安装不打开。Windows 的 `--test` 只在安装器旁解包到新目录，不创建快捷方式。解包和安装不覆盖同名目标。

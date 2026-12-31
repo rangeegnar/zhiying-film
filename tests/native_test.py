@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT/'host'))
 import film_archive
 import gateway
 import native
+import native_render
 from native_lock import exclusive
 
 
@@ -74,6 +75,43 @@ class NativeDesktop(unittest.TestCase):
                 self.fail('Second writer')
         with exclusive(lock):
             pass
+
+    def test_render_bridge_filters_paths_and_never_forwards_commands(self):
+        for name in ('../a.jpg','C:\\p.png','/index.html','node_modules/a.svg','dir//a.mp3',
+                     'NUL.html','CON.txt.jpg','a.exe','x.js','package.json','.env','c:stream.png'):
+            self.assertFalse(native_render.safe_name(name), name)
+        for name in ('index.html','gsap.min.js','音轨/a-b.mp3','media/1 slide.png'):
+            self.assertTrue(native_render.safe_name(name), name)
+        for action, value in [('exec',''),('snapshot','1,-1'),('snapshot','0 --other'),('snapshot',','.join(['0']*25))]:
+            with self.assertRaises(ValueError):
+                native_render.options(action, value)
+        self.assertEqual(native_render.options('render','ignored')[-1], '../output/movie.mp4')
+
+    def test_render_roundtrip_uses_staged_input_without_credentials(self):
+        folder=self.state/'composition'
+        folder.mkdir()
+        (folder/'index.html').write_bytes(b'<html></html>')
+        server=film_archive.serve_native(self.state,self.token)
+        port=self.track(server)
+        files={k:self.state/k for k in ['node','hyperframes','ffmpeg','ffprobe','chrome']}
+        server.renderer=native_render.Renderer(files)
+        def snapshot(command, **kw):
+            self.assertEqual(command[:4],[files['node'],files['hyperframes'],'snapshot','.'])
+            self.assertNotEqual(kw['cwd'],folder)
+            self.assertEqual((kw['cwd']/'index.html').read_bytes(),b'<html></html>')
+            self.assertFalse({'CHATECNU_API_KEY','FILM_ARCHIVE_SECRET','OPENAI_API_KEY','NODE_OPTIONS'} & kw['env'].keys())
+            self.assertEqual(kw['env']['HYPERFRAMES_CHROME_SANDBOX'],'1')
+            (kw['cwd'].parent/'output/frame-00-at-0s.png').write_bytes(b'fixture')
+            return SimpleNamespace(returncode=0,stdout=b'OK',stderr=b'')
+        cmd=['hyperframes','snapshot','.','--at','0','--no-end','-o',self.state]
+        with patch.dict(os.environ,FILM_ARCHIVE_PORT=str(port),FILM_ARCHIVE_SECRET=self.token,
+                        CHATECNU_API_KEY='not-a-key'), patch.object(native_render.subprocess,'run',side_effect=snapshot) as run:
+            self.assertEqual(native_render.request(cmd,folder,8),('OK',''))
+            self.assertEqual((self.state/'frame-00-at-0s.png').read_bytes(),b'fixture')
+            (folder/'gsap.min.js').write_bytes(b'not a vendor build')
+            with self.assertRaises((ValueError,OSError)):
+                native_render.request(cmd,folder,8)
+            run.assert_called_once()
 
     def test_native_profile_survives_plugin_restage(self):
         base = self.state/'runtime with spaces'

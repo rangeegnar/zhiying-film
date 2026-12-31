@@ -51,6 +51,9 @@ def rel(path):
 def run(cmd, seconds=40, cwd=ROOT):
     # Launch the JS entry directly; never give filenames to cmd.exe or a shell.
     if cmd[0]==BIN/'hyperframes' and os.environ.get('FILM_HYPERFRAMES'):
+        if os.environ.get('FILM_NATIVE') and cmd[1] in ('validate','snapshot','render'):
+            from native_render import request
+            return request(cmd,cwd,seconds)
         cmd=[os.environ['FILM_NODE'],os.environ['FILM_HYPERFRAMES'],*cmd[1:]]
     elif os.name=='nt' and cmd[0] in (BIN/'ffmpeg',BIN/'ffprobe'):
         cmd=[cmd[0].with_suffix('.exe'),*cmd[1:]]
