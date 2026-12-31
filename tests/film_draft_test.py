@@ -30,6 +30,27 @@ class Draft(unittest.TestCase):
             self.assertIn(r'\move(0,25,260,25)',text)
             self.assertFalse(audio)
 
+    def test_figure_layout_reserves_captions_and_keeps_aspect(self):
+        sections,scenes,args=design()
+        shot=args['shots'][0]
+        shot.update(figure='f1-0123456789abcdef-01', layers=[])
+        for size,(w,h) in draft.SIZES.items():
+            args['format']=size
+            art,_=draft.instructions(sections,scenes,args)
+            self.assertIn('怎么会听到两次',art)
+            for dims in ((640,480),(480,640)):
+                x,y,cw,ch,dy=draft.figure_layout(shot,dims,w,h)
+                self.assertTrue(0<=x and x+cw<=w and 0<=y<=y+dy and y+dy+ch<=h*.85)
+                self.assertAlmostEqual(cw/ch,dims[0]/dims[1],delta=.012)
+        shot['layers']=[dict(label='A',move=[45,40,45,40],color='#445566')]
+        self.assertIn('}A',draft.instructions(sections,scenes,args)[0])
+        for box in ([0,0,10], [1,1,False,80], [-1,0,30,90], [0,100,400,1900]):
+            with self.assertRaises(ValueError):
+                draft.figure_layout(dict(shot,figureBox=box),(120,120),1920,1080)
+        shot.pop('figure')
+        with self.assertRaises(ValueError):
+            draft.instructions(sections,scenes,args)
+
     def test_fit_preserves_relative_motion(self):
         sections,scenes,a=design()
         a['shots'][0].pop('exact')
@@ -69,6 +90,79 @@ class Draft(unittest.TestCase):
         self.assertIn('src="gsap.min.js"',blocks['player'])
         self.assertEqual(blocks['detail1'],'')
         self.assertFalse(clips)
+
+    def test_rebuild_replaces_only_the_chosen_visuals(self):
+        from film_refine import build
+        sections, scenes, args = design()
+        scenes[0]['end_seconds'] = 2
+        scenes.append(dict(id='two', start_seconds=2, end_seconds=5))
+        args['shots'].append(dict(args['shots'][0], id='two'))
+        args.update(needsAudio=True, tracks={
+            'speech':dict(text=sections[0]['text'],seconds=4.7,file='clip.mp3')})
+        base,_ = build(sections, scenes, args)
+        mixed,_ = build(sections, scenes, args, rebuild={2})
+        fresh,_ = build(sections, scenes, args, rebuild={1,2})
+        self.assertEqual(mixed['scene1'],base['scene1'])
+        self.assertIn('detail1', mixed)
+        self.assertIn('rebuild2', mixed)
+        self.assertNotIn('detail2', mixed)
+        self.assertIn('data-start="2"',mixed['scene2'])
+        self.assertNotIn('data-move',mixed['scene2'])
+        self.assertNotIn('<path', ''.join(fresh.values()))
+        for key in ('captions','voice','timeline'):
+            self.assertTrue(base[key])
+            self.assertEqual(base[key],mixed[key])
+            self.assertEqual(base[key],fresh[key])
+
+    def test_rough_rows_use_the_revision_expander_and_reject_invalid_input(self):
+        import json
+        import tempfile
+        from film_artifacts import digest
+        from film_refine import fingerprint, install
+        from film_assemble import assemble, expand
+        sections, scenes, args = design()
+        scenes[0]['end_seconds'] = 2
+        scenes.append(dict(id='two',start_seconds=2,end_seconds=5))
+        args['shots'].append(dict(args['shots'][0],id='two'))
+        args['approvalKey'] = fingerprint(sections,scenes)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = Path(tmp.name).resolve()
+        # Stub the packaged GSAP file, never invoke a browser or the engine.
+        cli = p/'runtime/hyperframes/bin'
+        html = p/'hyperframes/index.html'
+        state = p/'.film-drafts/assembly.json'
+        for folder in (cli.parent/'dist/vendor/npm/gsap@fixture/dist',html.parent):
+            folder.mkdir(parents=True)
+            (folder/'gsap.min.js').write_bytes(b'// fixture')
+        def seed(blocks):
+            return install(p,dict(fromRough='rough-v1.mp4',blocks=blocks),args,sections,scenes,cli)
+        detail = dict(id='detail1',source='<text>{{0}}</text>',rows=[['{{0}}'],['second']])
+        rebuild = dict(id='rebuild2',source='<g id="probe{{0}}"/>',rows=[['Alpha'],['Beta']])
+        invalid = [dict(rebuild, rows=rows) for rows in ([], None, [[None]], [['x','y']], [['x']]*2049)]
+        invalid += [dict(detail, source=None), dict(detail, source='no slots'),
+                    dict(rebuild, source='{{0}}', rows=[[' ']]),
+                    dict(rebuild, source='{{0}}'*10, rows=[['x'*4096]]*60)]
+        for block in invalid:
+            with self.assertRaises(ValueError):
+                seed([block])
+            self.assertFalse(html.exists() or state.exists())
+        first = seed([detail,rebuild])
+        before = html.read_text(encoding='utf-8')
+        self.assertIn(expand(detail,1000), before)
+        self.assertIn(expand(rebuild,1000), before)
+        self.assertNotIn('probe{{0}}',before)
+        self.assertEqual(json.loads(state.read_bytes())['blocks']['rebuild2'],rebuild)
+        for block in invalid:
+            with self.assertRaises(ValueError):
+                assemble(p,dict(revision=first['revision'],blocks=[block]))
+            self.assertEqual(digest(state.read_bytes()),first['revision'])
+            self.assertEqual(html.read_text(encoding='utf-8'),before)
+        updated = [dict(b,rows=[['Gamma'],['Delta']]) for b in (detail,rebuild)]
+        assemble(p,dict(revision=first['revision'],blocks=updated))
+        for old,new in zip((detail,rebuild),updated):
+            before = before.replace(expand(old,1000),expand(new,1000))
+        self.assertEqual(html.read_text(encoding='utf-8'),before)
 
     def test_voice_must_match_and_fit(self):
         sections,scenes,args=design()
