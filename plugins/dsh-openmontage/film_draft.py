@@ -235,7 +235,7 @@ def produce(project, sections, scenes, args, ffmpeg, run, output):
     for i,(start,filename) in enumerate(clips,1):
         f=checked(project/'assets/audio'/Path(filename).name)
         need(re.fullmatch(r'cloud-[a-f0-9]{28}\.mp3',f.name) and f.is_file() and
-             filename==str(f.relative_to(project.parent.parent)), '仅允许本项目缓存配音')
+             filename==f.relative_to(project.parent.parent).as_posix(), '仅允许本项目缓存配音')
         cmd += ['-protocol_whitelist','file','-f','mp3','-i',f]
         audio.append(f'[{i}:a]aresample=48000,adelay={start*10}:all=1[a{i}]')
     cmd += ['-filter_threads','2','-vf','ass=story.ass','-map','0:v']

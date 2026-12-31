@@ -5,7 +5,9 @@ const {spawn}=require('node:child_process')
 const readline=require('node:readline')
 const qa=!app.isPackaged&&process.argv.includes('--verify-zhiying')
 const docs=qa&&process.argv.includes('--update-readme')
-const product=path.resolve(__dirname,'..'),front=path.join(product,'build','frontend')
+const product=path.resolve(__dirname,'..')
+const native=process.argv.includes('--film-native')?require('./native.cjs').runtime(product,qa):null
+const front=native?native.front:path.join(product,'build','frontend')
 const baseURL='dsh-app://app/'
 const name=app.getName()
 let workspace,filmRoot,archiveDir
@@ -13,7 +15,7 @@ const locations=require('./locations.cjs')
 const {preferences}=require('./appearance.cjs')
 let appearance
 const store=docs?fs.mkdtempSync(path.join(app.getPath('temp'),'film-docs-')):
-  path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA-library017':'ZhiYingFilm')
+  native?native.store:path.join(app.getPath('appData'),qa?'ZhiYingFilm-QA-library017':'ZhiYingFilm')
 app.setPath('userData',store)
 app.setAppUserModelId('cn.zhiying.Film')
 app.commandLine.appendSwitch('lang','zh-CN')
@@ -38,10 +40,10 @@ function fail(message){
 const stages={library:'正在核对项目资料并保留旧版工程',runtime:'首次启动 · 正在准备 DSH',engine:'首次启动 · 正在准备渲染环境',plugins:'正在装载 Film 1.3',montage:'正在准备 OpenMontage',host:'正在打开本地工作区'}
 const delay=ms=>new Promise(r=>setTimeout(r,ms))
 async function launchHost(){
-  if(docs&&(process.platform==='darwin'||process.env.FILM_TEST_LIBRARY||appearance.flags.length))
+  if(docs&&((process.platform==='darwin'&&!native)||process.env.FILM_TEST_LIBRARY||appearance.flags.length))
     throw Error('README 截图需在 Windows 或 Linux 使用默认插件、空白测试工作区')
-  workspace=locations.configured(product,qa,app.isPackaged)
-  const [program,args,extra]=locations.host(product,workspace,qa)
+  workspace=native?native.workspace:locations.configured(product,qa,app.isPackaged)
+  const [program,args,extra]=native?native.command:locations.host(product,workspace,qa)
   args.push(...appearance.flags)
   if(docs)args.push('--fresh-docs')
   return new Promise((resolve,reject)=>{
@@ -71,15 +73,18 @@ async function launchHost(){
 }
 async function connect(){
   const info=await launchHost()
-  if(process.platform!=='darwin'){
+  if(native){
+    archiveDir=native.archive
+    if(path.resolve(info.engineRoot)!==native.root)throw Error('Invalid native workspace')
+  }else if(process.platform!=='darwin'){
     if(!/^[A-Za-z0-9_.-]+$/.test(info.user)||info.user.startsWith('.'))throw Error('用户目录无效')
     const home=process.platform==='win32'?path.win32.join('\\\\wsl.localhost\\Ubuntu\\home',info.user):app.getPath('home')
     const state=path.join(home,'.local','share','zhiying-film',qa?'qa-library017':'user')
     workspace ||= path.join(state,'projects')
     archiveDir=path.join(state,'film-library')
   }
-  filmRoot=info.engineRoot
-  if(!filmRoot?.startsWith('/'))throw Error('未能定位制片引擎')
+  if(!info.engineRoot||!path.isAbsolute(info.engineRoot))throw Error('未能定位制片引擎')
+  filmRoot=info.engineRoot.replaceAll('\\','/')
   endpoint='http://127.0.0.1:'+info.port
   // The one-time owner URL and the HttpOnly session are confined to the main process.
   for(let i=0;i<35;i++){
@@ -139,7 +144,7 @@ function menu(){
         }})
         Menu.buildFromTemplate(items).popup({window:main})
       }},
-      ...(process.platform!=='darwin'?[{label:'打开成片目录',accelerator:'Ctrl+Shift+O',click:()=>archiveDir&&shell.openPath(archiveDir)}]:[]),
+      ...(native||process.platform!=='darwin'?[{label:'打开成片目录',accelerator:'Ctrl+Shift+O',click:()=>archiveDir&&shell.openPath(archiveDir)}]:[]),
       {label:'打开运行日志',click:()=>shell.showItemInFolder(logfile)},{type:'separator'},
       {label:'退出 DeepSeek Harness',accelerator:'Alt+F4',click:()=>main.close()}]},
     {label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]},

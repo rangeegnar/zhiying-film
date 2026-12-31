@@ -1,6 +1,23 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0" || exit /b 1
+if /i "%~1"=="--wsl" goto legacy
+if /i "%~1"=="--help" goto usage
+if not "%~2"=="" goto usage
+if "%~1"=="" goto native
+if /i "%~1"=="--setup" goto native
+if /i "%~1"=="--doctor" goto native
+if /i "%~1"=="--verify" goto native
+if /i "%~1"=="--smoke" goto native
+goto usage
+
+:native
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File "%CD%\tools\native\windows.ps1" %~1
+if errorlevel 1 goto fail
+exit /b 0
+
+:legacy
+shift
 if not "%~2"=="" goto usage
 if /i "%~1"=="--help" goto usage
 if not "%~1"=="" if not "%~1"=="--setup" if not "%~1"=="--doctor" goto usage
@@ -25,6 +42,7 @@ echo Use a local drive, not a network path. See BUILDING.md.
 if "%~1"=="" pause
 exit /b 1
 :usage
-echo Usage: start.cmd [--setup ^| --doctor ^| --help]
+echo Usage: start.cmd [--setup ^| --doctor ^| --verify ^| --smoke ^| --help]
+echo Legacy: start.cmd --wsl [--setup ^| --doctor]
 if /i "%~1"=="--help" exit /b 0
 exit /b 2

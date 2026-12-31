@@ -1,6 +1,7 @@
 """Host-owned append-only Film library. No path on the host comes from the caller."""
 from hashlib import sha256
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -86,7 +87,7 @@ class Library:
                 dest.chmod(0o755)
             # No partial video is visible on the read-only mount. The host creates
             # the inode; a writer cannot retain an editable hardlink or descriptor.
-            with tempfile.NamedTemporaryFile(dir=self.private) as f:
+            with tempfile.TemporaryDirectory(dir=self.private) as tmp, (Path(tmp)/'incoming').open('x+b') as f:
                 h = sha256()
                 remaining = size
                 deadline = time.monotonic() + 90
@@ -115,12 +116,15 @@ class Library:
                 if self.volume:
                     os.fchmod(f.fileno(), 0o444)
                 os.fsync(f.fileno())
+                if os.name=='nt':
+                    f.close()
                 os.link(f.name, dest / name)  # atomic, fails on collision
-                fd = os.open(dest, os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+                if os.name!='nt':
+                    fd = os.open(dest, os.O_DIRECTORY)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
                 return dict(name=name, reused=False)
 
 
@@ -128,15 +132,28 @@ class Receive(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(10)
         try:
+            token = getattr(self.server, 'token', None)
+            if token and not hmac.compare_digest(self.rfile.readline(96), token.encode()+b'\n'):
+                raise ValueError('invalid sender')
             data = self.server.library.receive(self.rfile)
         except (ValueError, OSError):
             data = dict(error='archive rejected')
         self.wfile.write(json.dumps(data).encode() + b'\n')
 
 
-class Local(socketserver.UnixStreamServer):
+class Local(getattr(socketserver, 'UnixStreamServer', socketserver.TCPServer)):
     def handle_error(self, *_):
         pass
+
+
+def serve_native(state, token):
+    if not token: raise ValueError('Archive requires a session secret')
+    server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Receive)
+    server.daemon_threads = True
+    server.token = token
+    server.library = Library(state)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 def serve(state, *, volume=False, address=None):
@@ -154,16 +171,22 @@ def submit(path, project, kind, expected=None, *, address=SOCKET):
     """Sandbox client. The socket accepts a byte stream, never a file operation."""
     if not PROJECT.fullmatch(project) or kind not in ('rough', 'cut'):
         raise ValueError('无效成片参数')
-    with os.fdopen(os.open(checked(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+    flags = os.O_RDONLY | getattr(os,'O_NOFOLLOW',0) | getattr(os,'O_NONBLOCK',0) | getattr(os,'O_BINARY',0)
+    with os.fdopen(os.open(checked(path), flags), 'rb') as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode) or not 100 < st.st_size <= LIMIT:
             raise ValueError('视频文件类型或大小不支持')
         if not expected:
             expected = hashlib.file_digest(f, 'sha256').hexdigest()
             f.seek(0)
-        with socket.socket(socket.AF_UNIX) as client:
+        port = os.getenv('FILM_ARCHIVE_PORT') if address==SOCKET else None
+        with socket.socket(socket.AF_INET if port else socket.AF_UNIX) as client:
             client.settimeout(95)
-            client.connect(str(address))
+            if port:
+                client.connect(('127.0.0.1',int(port)))
+                client.sendall(os.environ['FILM_ARCHIVE_SECRET'].encode()+b'\n')
+            else:
+                client.connect(str(address))
             client.sendall(f'{project} {kind} {st.st_size} {expected}\n'.encode('ascii'))
             client.sendfile(f, count=st.st_size)
             client.shutdown(socket.SHUT_WR)

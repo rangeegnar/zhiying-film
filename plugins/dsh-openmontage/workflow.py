@@ -2,17 +2,18 @@
 import concurrent.futures as pool
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl, hashlib, importlib.util, json, math, os, re, shutil, subprocess, sys, tempfile, threading, uuid
+import hashlib, importlib.util, json, math, os, re, shutil, subprocess, sys, tempfile, threading, uuid
 from pathlib import Path
 from fractions import Fraction
 
 ROOT = Path(os.environ['FILM_ENGINE_ROOT'])
 BASE = ROOT / 'projects'
 LIBRARY = ROOT / 'film-library'
-sys.path.append('/opt/zhiying')
-BIN = ROOT / '.local-setup' / 'bin'
+sys.path.append(os.environ.get('FILM_HOST_DIR','/opt/zhiying'))
+BIN = Path(os.environ.get('FILM_TOOLS',ROOT / '.local-setup' / 'bin'))
+MONTAGE = Path(os.environ.get('FILM_MONTAGE',ROOT))
 CACHE = Path.home() / '.dsh' / 'attachments' / 'v1' / 'files'
-sys.path.append(str(ROOT))
+sys.path.append(str(MONTAGE))
 os.umask(0o077)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stagekit
@@ -31,23 +32,28 @@ def local(path, root):
 def output(path, data):
     """Publish a new file atomically without overwriting any other output."""
     path=local(path,BASE)
-    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
-        tmp=Path(f.name)
-        try:
+    f=tempfile.NamedTemporaryFile(dir=path.parent,delete=False)
+    tmp=Path(f.name)
+    try:
+        with f:
             f.write(data)
-            f.flush()
-            os.link(tmp,path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        os.link(tmp,path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def pidpath(s):
     require(isinstance(s,str) and re.fullmatch('[a-z0-9][a-z0-9-]{0,63}',s) and s not in ('demos','mapreduce-ecnu'),'使用独立的项目 ID，例如 paper-01')
     return local(BASE/s,BASE)
 
 def rel(path):
-    return str(path.relative_to(ROOT))
+    return path.relative_to(ROOT).as_posix()
 
 def run(cmd, seconds=40, cwd=ROOT):
+    # Launch the JS entry directly; never give filenames to cmd.exe or a shell.
+    if cmd[0]==BIN/'hyperframes' and os.environ.get('FILM_HYPERFRAMES'):
+        cmd=[os.environ['FILM_NODE'],os.environ['FILM_HYPERFRAMES'],*cmd[1:]]
+    elif os.name=='nt' and cmd[0] in (BIN/'ffmpeg',BIN/'ffprobe'):
+        cmd=[cmd[0].with_suffix('.exe'),*cmd[1:]]
     p=subprocess.run([str(k) for k in cmd],cwd=cwd,capture_output=True,stdin=subprocess.DEVNULL,
         text=True,errors='replace',timeout=seconds,env={k:v for k,v in os.environ.items() if not re.search('KEY|TOKEN|SECRET|AUTH|PASSWORD',k,re.I)})
     if p.returncode:
@@ -64,6 +70,12 @@ def digest(p):
 
 @contextmanager
 def locked(p):
+    if os.name=='nt':
+        from native_lock import exclusive
+        with exclusive(p.parent/('.'+p.name+'.lock')):
+            yield
+        return
+    import fcntl
     # Lock only this project's directory inode, even on a failed/retried action.
     fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
@@ -117,12 +129,14 @@ def prepare(args):
     stages=get_stage_order(manifest)
     report=dict(root=str(ROOT),pipeline=flow,stages=stages,
         directors={k:'skills/'+get_stage_skill(manifest,k)+'.md' for k in stages if get_stage_skill(manifest,k)},
-        available={x:os.access(BIN/x,os.X_OK) for x in ['hyperframes','ffmpeg','ffprobe','chrome']},
+        available={x:os.access(os.environ.get(key,BIN/x),os.X_OK if x!='hyperframes' else os.R_OK)
+                   for x,key in [('hyperframes','FILM_HYPERFRAMES'),('ffmpeg','HYPERFRAMES_FFMPEG_PATH'),
+                                 ('ffprobe','HYPERFRAMES_FFPROBE_PATH'),('chrome','HYPERFRAMES_BROWSER_PATH')]},
         styles=list_playbooks(),voice='ecnu-tts · xiayu / liwa · 缓存优先',approval='按工作区规则保留各阶段审批和审片。')
     report['available'].update(pymupdf=bool(importlib.util.find_spec('pymupdf')),
-        remotion=(ROOT/'remotion-composer/node_modules/.bin/remotion').is_file())
+        remotion=(MONTAGE/'remotion-composer/node_modules/.bin/remotion').is_file())
     if args.get('project'):
-        report['provider_menu'] = stagekit.preflight(ROOT, args.get('refresh') is True)
+        report['provider_menu'] = stagekit.preflight(MONTAGE, args.get('refresh') is True)
         report['mandatory_skills'] = manifest.get('required_skills', [])
     if not args.get('project'):
         require(not args.get('pdf'),'指定一个新项目 ID 再提取 PDF')
@@ -148,7 +162,7 @@ def prepare(args):
         # single-line JSON file and isn't visible to the isolated shell.
         report['agent_guide']='AGENT_GUIDE.md'
         source=ROOT/'pipeline_defs'/(flow+'.yaml')
-        report['pipeline_manifest']=str(source.relative_to(ROOT)) if source.is_file() else manifest
+        report['pipeline_manifest']=rel(source) if source.is_file() else manifest
         report['next_action']='用 read 一轮并行读取 agent_guide、pipeline_manifest 及必读技能文件。first_stage 已含当前导演要求与约束，不重复请求。'
         if not created:
             report['scriptWindows']=stagekit.script_windows(p)
@@ -195,9 +209,10 @@ def voice(args,p):
                 if stop.is_set():return dict(status='skipped')
                 data=synth(plan[k])
                 require(64<len(data)<16*1024**2,'配音数据长度异常')
-                with tempfile.NamedTemporaryFile(suffix='.mp3') as temp:
-                    temp.write(data);temp.flush()
-                    info=probe(temp.name)
+                with tempfile.TemporaryDirectory() as tmp:
+                    temp=Path(tmp)/'speech.mp3'
+                    temp.write_bytes(data)
+                    info=probe(temp)
                     require(any(a['codec_name']=='mp3' for a in info['streams']) and float(info['format']['duration'])>0,'配音不是有效 MP3')
                 output(dest,data)
             meta=probe(dest)
