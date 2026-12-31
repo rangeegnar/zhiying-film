@@ -7,6 +7,7 @@ import re
 import tempfile
 
 LIMIT = 2 * 1024 * 1024
+_REMOVE = object()
 
 
 def checked(path):
@@ -55,10 +56,26 @@ def problems(schema, data):
     """
     from jsonschema.validators import validator_for
     groups = defaultdict(list)
+    removable = set()
     for e in validator_for(schema)(schema).iter_errors(data):
         route = list(e.absolute_path)
         rule = e.validator
         actual = e.instance
+        # For closed objects, name each extra key without parsing the validator's
+        # English message. Leave pattern schemas to normal schema validation.
+        if (rule == 'additionalProperties' and e.validator_value is False and
+                isinstance(actual, dict) and not e.schema.get('patternProperties')):
+            for key in actual:
+                if key in e.schema.get('properties', {}):
+                    continue
+                path = pointer([*route, key])
+                removable.add(path)
+                groups[(path, rule, None, '未声明的字段')].append([*route, key])
+                if len(groups) > 32:
+                    break
+            if len(groups) > 32:
+                break
+            continue
         if rule == "required" and isinstance(actual, dict):
             # jsonschema reports the parent. Give the exact writable target;
             # never send a replacement object or synthesize missing values.
@@ -83,6 +100,8 @@ def problems(schema, data):
             targets[i] = routes
         else:
             issues.append(dict(path=path, rule=rule, message=hint))
+            if rule == 'additionalProperties' and path in removable:
+                issues[-1]['removable'] = True
     return issues, targets
 
 
@@ -99,32 +118,41 @@ def assign(doc, path, value):
         elif not isinstance(node, dict):
             raise ValueError('路径不指向可编辑字段')
         if index == len(keys) - 1:
-            node[key] = value
+            if value is _REMOVE:
+                if not isinstance(node, dict) or key not in node:
+                    raise ValueError('只能移除已标出的多余字段')
+                del node[key]
+            else:
+                node[key] = value
         else:
             if isinstance(node, dict) and key not in node:
                 raise ValueError('父路径不存在')
             node = node[key]
 
 
-def edit(doc, schema, changes):
+def edit(doc, schema, changes, *, draft=False):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 128:
         raise ValueError('每次修正 1 到 128 项')
-    _, targets = problems(schema, doc)
+    issues, targets = problems(schema, doc)
+    removable = {i['path'] for i in issues if i.get('removable')}
     edits = {}
     for change in changes:
         if not isinstance(change, dict):
             raise ValueError('每项须为对象')
         if set(change) == {'path', 'value'}:
             paths = [change['path']]
+        elif (draft and set(change) == {'path', 'remove'} and change['remove'] is True and
+              isinstance(change['path'], str) and change['path'] in removable):
+            paths = [change['path']]
         elif (set(change) == {'issue', 'value'} and type(change['issue']) is int
               and change['issue'] in targets):
             paths = [pointer(keys) for keys in targets[change['issue']]]
         else:
-            raise ValueError('用 path 或本版本的枚举 issue 指定目标，另需 value')
+            raise ValueError('用 path 或枚举 issue 和 value 修订，仅 removable 字段可用 path 和 remove:true')
         for path in paths:
             if not isinstance(path, str) or path in edits:
                 raise ValueError('目标错误或重复')
-            edits[path] = change['value']
+            edits[path] = change.get('value', _REMOVE)
     for path, value in edits.items():
         if any(path[:m.start()] in edits for m in re.finditer('/', path)):
             raise ValueError('不能同时改父对象和子字段')
@@ -152,7 +180,7 @@ def save(project, args, patch=False):
         if revision is None:
             raise ValueError('无可修正的版本')
         doc = candidate['data'] if current else json.loads(published)
-        edit(doc, schema, args['changes'])
+        edit(doc, schema, args['changes'], draft=current)
     else:
         doc = args['data']
     if not isinstance(doc, dict):
@@ -168,8 +196,10 @@ def save(project, args, patch=False):
     if issues:
         data = encode(dict(base=base, data=doc))
         write(draft, data)
-        return dict(saved=False, draft=True, revision=digest(data), issues=issues,
-                    action='只用 openmontage_patch 传 revision 和 changes。required 的 path 已指向缺失字段本身，每项传 path 和 value，勿替换父对象。issue 仅适用于同值枚举。')
+        action='只用 openmontage_patch 传 revision 和 changes。required 的 path 已指向缺失字段本身，每项传 path 和 value，勿替换父对象。issue 仅适用于同值枚举。'
+        if any(i.get('removable') for i in issues):
+            action += '对 removable 字段，先把需保留的信息放入合规字段，再在同一批用 {"path":"对应路径","remove":true} 逐个移除多余键，不重传父对象。'
+        return dict(saved=False, draft=True, revision=digest(data), issues=issues, action=action)
     validate_artifact(name, doc)
     data = encode(doc)
     write(dest, data)
