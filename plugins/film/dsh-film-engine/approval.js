@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
-import {requireVoiceFit} from './timing.js'
+import {requireVoiceFit,voiceScriptIssue} from './timing.js'
 
 const adapter=fileURLToPath(new URL('./approval.py',import.meta.url))
 const labels={research:'研究',proposal:'视觉方案',script:'脚本',scene_plan:'分镜',assets:'素材',edit:'剪辑',compose:'成片终审'}
@@ -68,13 +68,14 @@ export function recordReceipt(cfg,target,cp){
   cfg.done.add(cp.stage)
 }
 
-// Only a reviewed save of this run's measured script can start a new gate.
+// A structurally unmeasurable approved script must be repairable even if the
+// provider could not produce a single track. A valid one still needs evidence.
 // A stale notice from a downstream tool or a bare checkpoint is not a review.
 export function scriptRevision(cfg,target,result){
   const cp=result?.checkpoint
   if(target!=='script'||cp?.stage!==target||cp.status!=='revision_required'||
      !result.saved||result.artifact!==target||!result.revision||!cfg.scriptStamp||
-     !cfg.done.has(target)||!cfg.voice||!Object.keys(cfg.tracks||{}).length)return
+     !cfg.done.has(target)||!cfg.voice||(!Object.keys(cfg.tracks||{}).length&&!voiceScriptIssue(cfg)))return
   const order=Object.keys(cfg.stages)
   if(order.slice(order.indexOf(target)+1).some(s=>cfg.done.has(s)))return
   return {stage:target,revision:result.revision,previous:cfg.scriptStamp}

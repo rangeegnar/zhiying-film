@@ -6,7 +6,7 @@ import {writeFile,realpath} from 'node:fs/promises'
 import {join} from 'node:path'
 // Session-scoped adapter for the existing local OpenMontage tool provider.
 // No changes to the native profile bundles or to the engine's Python workflow.
-import {measureVoice,draftTracks} from './timing.js'
+import {measureVoice,draftTracks,voiceScriptIssue} from './timing.js'
 import {AgentToolRegistry} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js'
 import {apply as collect} from '../../dsh-openmontage/index.js'
 export const name='film-engine'
@@ -103,7 +103,7 @@ export function apply(ctx){
           cp=await resolveGate(ctx,cfg,exec,revised||cp,args.review)
           if(revised)delete result.action
           if(cp.stage==='script'&&cp.status==='completed'&&cfg.voice)
-            cp.action='分镜前先用 openmontage_voice 测量全部已确认段落，核对 slotCheck。超时须在分镜前用 patch 和新 review 复审脚本。'
+            cp.action=voiceScriptIssue(cfg)||'分镜前先用 openmontage_voice 测量全部已确认段落，核对 slotCheck。超时须在分镜前用 patch 和新 review 复审脚本。'
           if(op!=='checkpoint'){
             result.checkpoint=cp
             if(cp.revision)result.revision=cp.revision

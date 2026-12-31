@@ -144,7 +144,7 @@ test('Film operations require their own entry checkpoint and its full prefix',()
 })
 
 for(const mode of ['全自动制作','人工确认'])test(mode+': scene entry needs a fresh, matching voice check',async()=>{
-  const cfg={id:'qa',mode,prepared:true,pipeline:'animated-explainer',voice:true,
+  const cfg={id:'qa',mode,prepared:true,pipeline:'animated-explainer',voice:true,duration:5,
     stages:{script:{primary:'script'},scene_plan:{primary:'scene_plan'}},done:new Set()}
   const exec={signal:AbortSignal.timeout(2000),concludeTurn(){assert.fail()}}
   const ctx={userQuestions:{ask:async({questions:[{id}]})=>({answers:[{id,selected:['确认并继续']}]})}}
@@ -187,4 +187,74 @@ for(const mode of ['全自动制作','人工确认'])test(mode+': scene entry ne
   assert.equal(cfg.tracks,undefined)
   blocked(/openmontage_voice/)
   assert.doesNotThrow(()=>requireReceipts({...cfg,voice:false},'checkpoint',{stage:'scene_plan'}))
+})
+
+for(const mode of ['全自动制作','人工确认'])test(mode+': block invalid timelines before any storyboard write, allow pauses',()=>{
+  const a={id:'a',text:'one',startMs:0,endMs:2000}
+  const b={id:'b',text:'two',startMs:2000,endMs:5000}
+  const cfg={mode,voice:true,pipeline:'animated-explainer',duration:5,scriptStamp:'stamp',
+    stages:{script:{primary:'script'},scene_plan:{primary:'scene_plan'}},done:new Set(['script']),
+    tracks:{a:{...a,file:'a.mp3',seconds:2},b:{...b,file:'b.mp3',seconds:1}}}
+  const operations=[['save',{artifact:'scene_plan',review:'QA'}],['patch',{artifact:'scene_plan',review:'QA'}],
+    ['checkpoint',{stage:'scene_plan',review:'QA'}]]
+  for(const [op,args] of operations){
+    for(const slots of [[a,b],[a,{...b,startMs:4000}]])
+      assert.equal(requireReceipts({...cfg,voiceSlots:slots},op,args),'scene_plan')
+    for(const slots of [[{...a,endMs:3000},b],[a,{...b,endMs:6000}],[{...a,startMs:-10},b],
+      [b,a],[a,{...b,startMs:2001}],[a,{...b,endMs:NaN}]]){
+      assert.throws(()=>requireReceipts({...cfg,voiceSlots:slots},op,args),/时序/)
+      assert.equal(requireReceipts({...cfg,voice:false,voiceSlots:slots},op,args),'scene_plan')
+    }
+  }
+  assert.deepEqual([...cfg.done],['script'])
+})
+
+for(const mode of ['全自动制作','人工确认'])test(mode+': repair an unmeasurable script only via a reviewed save before dependent work',async()=>{
+  const slot={id:'s1',text:'test',startMs:0,endMs:5000}
+  const cfg={mode,id:'qa',prepared:true,voice:true,pipeline:'animated-explainer',duration:5,scriptStamp:'before',
+    stages:{script:{primary:'script'},scene_plan:{primary:'scene_plan'}},done:new Set(['script'])}
+  const saved={saved:true,artifact:'script',revision:'fixed',checkpoint:{stage:'script',status:'revision_required'}}
+  const repair=(extra={},result=saved)=>scriptRevision({...cfg,...extra},'script',result)
+  for(const bad of [{id:'开场'},{id:'x'.repeat(43)},{text:' '},{text:'x'.repeat(1501)},{endMs:5010}]){
+    cfg.voiceSlots=[{...slot,...bad}]
+    assert.deepEqual(repair(),{stage:'script',previous:'before',revision:'fixed'})
+    assert.equal(repair({voice:false}),undefined)
+    assert.equal(repair({done:new Set(['script','scene_plan'])}),undefined)
+    assert.equal(repair({},saved.checkpoint),undefined)
+  }
+  assert.equal(repair({voiceSlots:[slot]}),undefined)
+  assert.equal(repair({voiceSlots:[{...slot,id:'x'.repeat(42),text:'x'.repeat(1500)}]}),undefined)
+  cfg.voiceSlots=[{...slot,id:'开场'}]
+  let asked=0
+  const ctx={userQuestions:{ask:async({questions:[{id}]})=>{asked++;return {answers:[{id,selected:['确认并继续']}]}}}}
+  const exec={signal:AbortSignal.timeout(2000),concludeTurn(){assert.fail()}}
+  const cp=await resolveGate(ctx,cfg,exec,repair(),'QA',async(_,req)=>{
+    assert.equal(req.previous,'before')
+    assert.equal(req.revision,'fixed')
+    if(req.op==='inspect')return {stamp:'review',summary:'QA'}
+    if(mode==='人工确认')assert.equal(req.stamp,'review')
+    return {stage:'script',status:'completed',written:true,scriptStamp:'approved',voiceSlots:[slot]}
+  })
+  assert.equal(asked,mode==='人工确认'?1:0)
+  recordReceipt(cfg,'script',cp)
+  assert.throws(()=>requireReceipts(cfg,'checkpoint',{stage:'scene_plan'}),/openmontage_voice/)
+  assert.equal(repair(),undefined)
+})
+
+test('declining a corrected ID cannot re-use the previous script approval',async()=>{
+  const cfg={id:'qa',mode:'人工确认',prepared:true,voice:true,pipeline:'animated-explainer',duration:5,
+    scriptStamp:'old',voiceSlots:[{id:'开场',text:'a',startMs:0,endMs:5000}],
+    stages:{script:{primary:'script'},scene_plan:{primary:'scene_plan'}},done:new Set(['script'])}
+  const gate=scriptRevision(cfg,'script',{saved:true,artifact:'script',revision:'new',
+    checkpoint:{stage:'script',status:'revision_required'}})
+  let stopped=false
+  const ctx={userQuestions:{ask:async({questions:[{id}]})=>({answers:[{id,selected:['停止本次制作']}]})}}
+  const exec={signal:AbortSignal.timeout(2000),concludeTurn(){stopped=true}}
+  const reply=await resolveGate(ctx,cfg,exec,gate,'QA',async(_,req)=>{
+    assert.equal(req.op,'inspect')
+    return {stamp:'fresh',summary:'QA'}
+  })
+  assert.equal(reply.written,false)
+  assert.ok(stopped&&cfg.stopped&&!cfg.done.has('script'))
+  assert.throws(()=>requireReceipts(cfg,'checkpoint',{stage:'scene_plan'}),/script/)
 })

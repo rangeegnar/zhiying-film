@@ -31,6 +31,33 @@ export function slotReport(segments, windows){
     note:'按最近保存的脚本分段检查，不代表审批。总时长有余量不等于每段均合适。未改动任何内容或时间。'}}
 }
 
+// Match the provider's per-segment contract. Its batch limit does not constrain
+// the number of approved slots, because a script can be measured in parts.
+export function validVoiceSegment({id,text}){
+  return typeof id==='string'&&/^[A-Za-z0-9_-]{1,42}$/.test(id)&&
+    typeof text==='string'&&text.trim().length>0&&text.trim().length<=1500
+}
+
+// Use only the approved snapshot's already-rounded centisecond grid and the
+// submitted duration, not the editable script's declared length.
+export function voiceScriptIssue({pipeline,voiceSlots:slots,duration}){
+  if(pipeline!=='animated-explainer'||!Array.isArray(slots))return
+  const revise='。请在分镜前用 openmontage_patch 和新 review 复审脚本，再用 openmontage_voice 复核。'
+  if(!slots.length||slots.length>64)return '配音脚本须有 1–64 段'+revise
+  const ids=new Set()
+  let last=0
+  for(const [i,slot] of slots.entries()){
+    if(!validVoiceSegment(slot)||ids.has(slot.id))
+      return '第 '+(i+1)+' 段需唯一的 1–42 位英文、数字、下划线或连字符 ID，正文 1–1500 字'+revise
+    ids.add(slot.id)
+    const {startMs:a,endMs:b}=slot
+    if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a%10||b%10||
+       !Number.isFinite(duration)||a<last||a>=b||b>duration*1000)
+      return '第 '+(i+1)+' 段时序无效：按厘秒顺序排列，允许停顿，不可重叠或超出目标片长'+revise
+    last=b
+  }
+}
+
 // The caller cannot author a measurement. Collect partial calls only within
 // one approved script and keep the cloud cache available for unchanged text.
 export async function measureVoice(cfg,params,signal,speak){
@@ -58,8 +85,10 @@ export async function measureVoice(cfg,params,signal,speak){
 
 export function requireVoiceFit(cfg){
   const slots=cfg.voiceSlots
-  if(cfg.measuring||!cfg.scriptStamp||!slots?.length||new Set(slots.map(s=>s.id)).size!==slots.length)
+  if(cfg.measuring||!cfg.scriptStamp||!Array.isArray(slots))
     throw Error('请先用 openmontage_voice 核验已确认脚本的全部分段。')
+  const issue=voiceScriptIssue(cfg)
+  if(issue)throw Error(issue)
   const tracks=slots.map(s=>cfg.tracks?.[s.id])
   const missing=slots.filter((s,i)=>{
     const t=tracks[i]
