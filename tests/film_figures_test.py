@@ -1,6 +1,7 @@
 """Geometry and file contracts; no native engine or private PDF required."""
+from base64 import b64decode
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import sys
 import tempfile
 import unittest
@@ -72,6 +73,27 @@ class References(unittest.TestCase):
 
 
 class AssetIsolation(unittest.TestCase):
+    def test_cached_windows_project_reports_portable_paths_without_rewriting_the_index(self):
+        from film_artifacts import digest, encode
+        project = PureWindowsPath('D:/Film 资料/projects/demo')
+        sha = 'a'*64
+        stem = 'f1-'+sha[:16]
+        key = stem+'-01'
+        png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAO'
+                        'xAGVKw4bAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC')
+        item = dict(id=key, file=rf'assets\figures\{key}.png', sha256=digest(png))
+        index = dict(source_sha256=sha, pages_scanned=1, skipped=0, limit=None,
+                     items=[item], sheet_sha256=digest(png))
+        files = {project/f'artifacts/figures-{stem}.json': encode(index),
+                 project/f'assets/figures/{key}.png': png,
+                 project/f'assets/figures/{stem}-sheet.png': png}
+        with patch.object(figures, 'read', side_effect=files.get), patch.object(figures, 'write') as write:
+            report = figures.prepare(None, project, sha)
+            write.assert_not_called()
+        self.assertTrue(report['cached'])
+        self.assertEqual(report['index'], f'projects/demo/artifacts/figures-{stem}.json')
+        self.assertEqual(report['sheet'], f'projects/demo/assets/figures/{stem}-sheet.png')
+
     def test_partial_legacy_restore_requires_both_sources_or_removing_the_reference(self):
         from film_assemble import assemble, pending
         from film_artifacts import digest

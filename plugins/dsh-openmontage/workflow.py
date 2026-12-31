@@ -168,7 +168,7 @@ def prepare(args):
             report['paper']=extract(src,p)
             if report['paper']['figures'].get('sheet'):
                 report['paper']['note'] += ('有需要时先 read_image 看 figures.sheet，读 figures.index，'
-                    '其中 file 相对 projectDir。结合原页、图注核实关系，记录页码和图号。'
+                    '原图按索引 id 查 projectDir 下的 assets/figures/<id>.png。结合原页、图注核实关系，记录页码和图号。'
                     '可选原图、增强、重绘或完全原创；不凭图猜测曲线数值。'
                     '终审对照来源检查单位、图例和关键结论。')
         report['first_stage']=stagekit.next_packet(ROOT,p,manifest)

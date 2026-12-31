@@ -295,7 +295,7 @@ def _extract(doc, project, sha, stem):
                 path = _file(project, key)
                 _publish(path, data)
                 items.append(dict(candidate, id=key, page=i+1, sha256=fingerprint,
-                                  file=str(path.relative_to(project)), width=pix.width, height=pix.height))
+                                  file=path.relative_to(project).as_posix(), width=pix.width, height=pix.height))
                 seen.add(fingerprint)
                 used += len(data)
         except (RuntimeError, ValueError, OverflowError):
@@ -326,14 +326,14 @@ def prepare(doc, project, sha):
                 raise ValueError('论文图索引不匹配')
             for item in index['items']:
                 load(project, item['id'])
-        report = dict(count=len(index['items']), index=str(path.relative_to(project.parent.parent)),
+        report = dict(count=len(index['items']), index=path.relative_to(project.parent.parent).as_posix(),
                       cached=raw is not None, pages_scanned=index['pages_scanned'],
                       skipped=index['skipped'], limit=index['limit'])
         if index['items']:
             sheet = _file(project, stem+'-sheet')
             if digest(read(sheet)) != index['sheet_sha256']:
                 raise ValueError('论文图预览不一致')
-            report['sheet'] = str(sheet.relative_to(project.parent.parent))
+            report['sheet'] = sheet.relative_to(project.parent.parent).as_posix()
             report['hint'] = '先看拼图，再查索引和原页。区域与图注仅为候选，可自由弃用；页码从 1 开始。'
             refs = numbered(index['items'])
             if refs:
