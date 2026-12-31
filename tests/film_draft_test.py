@@ -229,6 +229,28 @@ class Draft(unittest.TestCase):
         self.assertEqual(audio,[(0,'verified.mp3')])
         self.assertIn('0:00:03.20,Subs',text)
 
+    def test_mix_clocks_the_final_samples_after_delays_and_padding(self):
+        import tempfile
+        from unittest.mock import Mock
+        sections,scenes,args=design()
+        sections[0]['start_seconds']=.23
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            project=root/'projects/demo'
+            clip=project/'assets/audio'/('cloud-'+'1'*28+'.mp3')
+            clip.parent.mkdir(parents=True)
+            clip.touch()
+            args.update(needsAudio=True, tracks={'speech':dict(text=sections[0]['text'], seconds=1.0,
+                         file=clip.relative_to(root).as_posix())})
+            run=Mock()
+            draft.produce(project,sections,scenes,args,'ffmpeg',run,root/'out.mp4')
+            cmd=run.call_args.args[0]
+        graph=cmd[cmd.index('-filter_complex')+1]
+        self.assertIn('adelay=230:all=1',graph)
+        self.assertTrue(graph.endswith('apad=whole_dur=5,asettb=1/sr,asetpts=N[vo]'))
+        self.assertIn('-xerror',cmd)
+        self.assertNotIn('-shortest',cmd)
+
 
 if __name__=='__main__':
     unittest.main()

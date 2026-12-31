@@ -311,7 +311,10 @@ def produce(project, sections, scenes, args, ffmpeg, run, output):
         audio.append(f'[{i}:a]aresample=48000,adelay={start*10}:all=1[a{i}]')
     if clips:
         inputs=''.join(f'[a{i}]' for i in range(1,len(clips)+1))
-        audio.append(inputs+f'amix=inputs={len(clips)}:normalize=0,apad=whole_dur={duration}[vo]')
+        # amix can lose timestamps as short inputs end. At this point delays
+        # and padding are already PCM silence; clock the mix by sample count.
+        audio.append(inputs+f'amix=inputs={len(clips)}:normalize=0,apad=whole_dur={duration},'
+                     'asettb=1/sr,asetpts=N[vo]')
     if figures:
         video = _figure_inputs(cmd, scenes, args, figures, 1+len(clips))
         cmd += ['-filter_complex_threads','2','-filter_complex',';'.join(video+audio),'-map','[outv]']
