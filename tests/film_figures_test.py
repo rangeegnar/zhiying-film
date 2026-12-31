@@ -44,6 +44,33 @@ class Candidates(unittest.TestCase):
         self.assertGreater(item['bbox'][1], 121)
 
 
+class References(unittest.TestCase):
+    def test_inline_mentions_are_exact_bounded_and_not_source_text(self):
+        entries = [dict(id=str(i),page=i,caption=caption) for i,caption in enumerate([
+            'Figure 1. Signal', 'Fig. 10: Rate', 'Figure S1. Other', '图 2-1：波形',
+            '图三：对比', 'Figure 5(a): Detail', '', 'Figure 1.2: Separate'],1)]
+        refs = figures.numbered(entries)
+        self.assertEqual(set(refs), {'1','10','S1','2-1','三','1.2'})
+        figures.note_mentions(refs, '   Figure 1. Signal\n见图10，另见图三。See Fig. 10 and Fig. S1.', 1)
+        figures.note_mentions(refs, 'config 1; see Fig. 100, Fig. 1a, 图 1(b), Figure S12, Fig. 1.21, Fig. 1–3.', 2)
+        figures.note_mentions(refs, 'x'*(24000-len(' Fig. 1'))+' Fig. 10', 2)
+        figures.note_mentions(refs, 'Compare FIG. 1 and figure 1.2. 如图 2-1 所示。PRIVATE', 3)
+        self.assertEqual({k:v['mentions'] for k,v in refs.items()},
+                         {'1':[3],'10':[1],'S1':[1],'2-1':[3],'三':[1],'1.2':[3]})
+        self.assertNotIn('PRIVATE',json.dumps(refs))
+        self.assertNotIn('Signal',json.dumps(refs))
+        for page in range(4,80):
+            figures.note_mentions(refs, 'See Fig. 1.',page)
+        self.assertEqual(refs['1']['mentions'],[3,4,5])
+        figures.note_mentions(refs, 'See Fig. 10.',figures.MAX_PAGES+1)
+        self.assertEqual(refs['10']['mentions'],[1])
+
+    def test_conflicting_numbers_are_not_guessed(self):
+        rows = [dict(id=str(i),page=i,caption=s) for i,s in enumerate(
+            ['Fig. 2: Left','Figure 2: Right','图 2：另一个实验','Fig. 20: Unique'],1)]
+        self.assertEqual(figures.numbered(rows),{'20':dict(id='4',page=4,mentions=[])})
+
+
 class AssetIsolation(unittest.TestCase):
     def test_partial_legacy_restore_requires_both_sources_or_removing_the_reference(self):
         from film_assemble import assemble, pending

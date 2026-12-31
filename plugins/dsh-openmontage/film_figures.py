@@ -11,6 +11,45 @@ MAX_PAGES, MAX_IMAGES, MAX_BYTES = 48, 18, 16 * 1024 * 1024
 ID = re.compile(r'(f1-[0-9a-f]{16})-[0-9]{2}')
 FILENAME = re.compile(rb'(?<![\w.-])(' + ID.pattern.encode() + rb')\.png(?![\w.-])')
 CAPTION = re.compile(r'^(?:fig(?:ure)?\.?|图)\s*(?:[A-Z][.-]?)?[0-9一二三四五六七八九十]+', re.I)
+# Narrower than crop detection: never turn a prefix of 10, 1.2, S1 or 1(a) into 1.
+NUMBER = re.compile(
+    r'(?:(?<![a-z0-9_])fig(?:ure)?\.?|图)[ \t\u00a0]*'
+    r'((?:[a-z][.-]?)?[0-9]{1,4}(?:[.-][0-9]{1,4})?|[一二三四五六七八九十]{1,4})'
+    r'(?![a-z0-9_一二三四五六七八九十]|[.–—-][0-9]|[ \t]*[(（][a-z0-9][)）])', re.I | re.ASCII)
+
+
+def numbered(items):
+    """Unique caption numbers are navigation hints, not decisions about artwork."""
+    refs = {}
+    for item in items:
+        caption = item.get('caption')
+        match = isinstance(caption,str) and NUMBER.match(caption)
+        if not match or type(item.get('page')) is not int or not 1 <= item['page'] <= MAX_PAGES:
+            continue
+        label = match[1].upper()
+        if label in refs:
+            refs[label] = None  # ambiguous, including multiple panels under one title
+        else:
+            refs[label] = dict(id=item['id'], page=item['page'], mentions=[])
+    return {label:entry for label,entry in refs.items() if entry}
+
+
+def note_mentions(refs, text, page):
+    """Reuse the sorted text pass. Keep only page numbers; skip likely caption lines."""
+    if not refs or page > MAX_PAGES:
+        return
+    if len(text) > 24000:
+        # Never cut a longer figure number into a shorter one at the budget boundary.
+        text = text[:24000].rpartition('\n')[0]
+    for line in text.splitlines():
+        for match in NUMBER.finditer(line.lstrip()):
+            if not match.start():
+                continue
+            entry = refs.get(match[1].upper())
+            if entry:
+                pages = entry['mentions']
+                if len(pages) < 3 and page not in pages:
+                    pages.append(page)
 
 
 def _near(a, b, dx, dy):
@@ -296,6 +335,10 @@ def prepare(doc, project, sha):
                 raise ValueError('论文图预览不一致')
             report['sheet'] = str(sheet.relative_to(project.parent.parent))
             report['hint'] = '先看拼图，再查索引和原页。区域与图注仅为候选，可自由弃用；页码从 1 开始。'
+            refs = numbered(index['items'])
+            if refs:
+                report['references'] = refs
+                report['hint'] += 'references 按图号列出候选 ID、原图页 page 和正文疑似提及页 mentions，仅供定位，不代表已核实。'
         else:
             report['hint'] = '没有可靠候选图，按正文或原页继续，不虚构图表。'
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError):
