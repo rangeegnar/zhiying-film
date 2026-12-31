@@ -1,0 +1,71 @@
+"""Geometry and file contracts; no native engine or private PDF required."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/dsh-openmontage'))
+import film_figures as figures
+
+
+class Candidates(unittest.TestCase):
+    def test_two_columns_keep_own_captions_axes_and_bounds(self):
+        marks = [('fill-image', (20, 55, 260, 190)),
+                 ('stroke-path', (340, 45, 340, 190)),
+                 ('stroke-path', (340, 190, 580, 190)),
+                 ('stroke-path', (350, 70, 570, 155)),
+                 ('fill-image', (0, 0, 28, 26))]
+        text = [(20, 203, 230, 221, 'Fig. 1. First', 0, 0),
+                (320, 193, 359, 201, '0 ms', 1, 0),
+                (315, 216, 561, 235, '图 2：结果', 2, 0)]
+        left, right = figures.regions(600, 800, marks, text)
+        self.assertEqual(left['caption'], 'Fig. 1. First')
+        self.assertEqual(right['caption'], '图 2：结果')
+        self.assertLess(right['bbox'][0], 320)
+        self.assertGreater(right['bbox'][3], 201)
+        self.assertLess(right['bbox'][3], 216)
+        self.assertEqual([left['kind'], right['kind']], ['image', 'vector'])
+
+    def test_not_a_page_background_or_a_link(self):
+        self.assertEqual(figures.regions(600, 800, [
+            ('fill-path', (0, 0, 600, 800)), ('fill-text', (2, 10, 440, 80)),
+            ('fill-image', (15, 10, 20, 13))], []), [])
+        item, = figures.regions(600, 800, [('fill-image', (0, 0, 600, 800))], [])
+        self.assertEqual(item['kind'], 'page')
+        self.assertFalse(item['caption'])
+        self.assertEqual(item['bbox'], [0, 0, 600, 800])
+
+    def test_caption_can_be_above_and_is_not_a_filename(self):
+        item, = figures.regions(400, 640, [('fill-image', (42, 140, 310, 325))],
+                                [(44, 105, 290, 121, 'Figure 3. ../example', 0, 0)])
+        self.assertEqual(item['caption'], 'Figure 3. ../example')
+        self.assertGreater(item['bbox'][1], 121)
+
+
+class AssetIsolation(unittest.TestCase):
+    def test_id_never_selects_a_path_or_a_corrupted_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp).resolve()
+            for value in ('../other.png', 'https://example.org', 'f1-1234-01', None, 'f1-'+'a'*16+'-01'):
+                with self.assertRaises(ValueError):
+                    figures.load(p, value)
+            stem = 'f1-' + 'b'*16
+            key = stem + '-01'
+            (p/'artifacts').mkdir()
+            (p/'assets/figures').mkdir(parents=True)
+            index = p/'artifacts'/('figures-'+stem+'.json')
+            png = p/'assets/figures'/(key+'.png')
+            png.write_bytes(b'not a figure')
+            index.write_text(json.dumps(dict(source_sha256='b'*64, items=[
+                dict(id=key, file='../../out.png', sha256='0'*64)])))
+            with self.assertRaises(ValueError):
+                figures.load(p, key)
+            png.unlink()
+            png.symlink_to(index)
+            with self.assertRaises(ValueError):
+                figures.load(p, key)
+
+
+if __name__ == '__main__':
+    unittest.main()
