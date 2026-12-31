@@ -137,7 +137,7 @@ python3 -I -B tools/engine-test.py
 
 ```powershell
 pwsh -NoProfile -File tools/electron.ps1
-.\cache\electron\electron.exe app --verify-zhiying
+.\cache\electron\electron.exe app --film-wsl --verify-zhiying
 ```
 
 脚本校验并解压 Electron 45.8.3。测试实例使用 `qa-library017`，不请求真实模型，结果见 `checks/ui.log`，最后一行应为 `PASS VERIFY`。若要测试附件，可在 `tools/fixtures/` 放入一张测试 PNG 和一个测试 DOCX。没有该目录时跳过附件检查。
@@ -145,7 +145,7 @@ pwsh -NoProfile -File tools/electron.ps1
 启动正常窗口：
 
 ```powershell
-.\cache\electron\electron.exe app
+.\cache\electron\electron.exe app --film-wsl
 ```
 
 首次启动会初始化独立配置。后续修改 `profiles/web` 不会自动覆盖已有设置。源码版 Windows 数据目录为 `%APPDATA%\ZhiYingFilm`，WSL 用户目录为 `~/.local/share/zhiying-film/user`。未配置资料目录的开发环境使用其中的 `projects`；安装版从安装器写入的 `resources/film-library.txt` 读取项目位置。按 Ctrl+Alt+O 打开实际项目资料目录，Ctrl+Shift+O 打开独立的只读成片归档目录。会话的工作区路径和引擎内的挂载路径不是一回事。

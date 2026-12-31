@@ -5,7 +5,9 @@ function runtime(product,qa){
   const target=process.platform+'-'+process.arch
   if(!['darwin-arm64','darwin-x64','win32-x64','linux-x64'].includes(target))throw Error('Unsupported native desktop')
   const cache=path.join(product,'cache','native')
-  const receipt=JSON.parse(fs.readFileSync(path.join(cache,target+'.json'),'utf8'))
+  const manifest=path.join(cache,target+'.json')
+  if(!fs.existsSync(manifest))throw Error('请先运行 '+(process.platform==='win32'?'start.cmd':'start.sh')+' --setup 安装原生环境')
+  const receipt=JSON.parse(fs.readFileSync(manifest,'utf8'))
   if(!receipt.base.startsWith(target+'-')||!/^[a-z0-9-]+$/.test(receipt.base))throw Error('Invalid native runtime')
   const base=path.join(cache,receipt.base)
   const bin=key=>{

@@ -6,12 +6,12 @@ const readline=require('node:readline')
 const qa=!app.isPackaged&&process.argv.includes('--verify-zhiying')
 const docs=qa&&process.argv.includes('--update-readme')
 const product=path.resolve(__dirname,'..')
-const native=process.argv.includes('--film-native')?require('./native.cjs').runtime(product,qa):null
+const locations=require('./locations.cjs')
+const native=locations.useNative(process.platform,app.isPackaged,process.argv)?require('./native.cjs').runtime(product,qa):null
 const front=native?native.front:path.join(product,'build','frontend')
 const baseURL='dsh-app://app/'
 const name=app.getName()
 let workspace,filmRoot,archiveDir
-const locations=require('./locations.cjs')
 const {preferences}=require('./appearance.cjs')
 let appearance
 const store=docs?fs.mkdtempSync(path.join(app.getPath('temp'),'film-docs-')):
@@ -159,7 +159,7 @@ function menu(){
 async function run(){
   if(native&&qa)log('Desktop test starting')
   appearance=preferences(store,qa,process.argv)
-  log('Start '+app.getVersion()+' / '+process.versions.electron)
+  log('Start '+app.getVersion()+' / '+process.versions.electron+' / '+(native?'native':process.platform==='win32'?'wsl':'legacy'))
   const ses=session.fromPartition('persist:studio')
   ses.setPermissionRequestHandler((_web,perm,done)=>done(false))
   ses.setPermissionCheckHandler(()=>false)

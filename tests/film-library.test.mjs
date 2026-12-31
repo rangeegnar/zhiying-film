@@ -27,3 +27,14 @@ test('desktop keeps the project path distinct from the archived output mount',()
   assert.equal(locations.linuxPath('E:\\Film Projects\\资料'),'/mnt/e/Film Projects/资料')
   assert.throws(()=>locations.linuxPath('relative'))
 })
+
+test('Windows source and online installs never fall back to WSL without an explicit request',()=>{
+  assert.equal(locations.useNative('win32',false,[]),true)
+  assert.equal(locations.useNative('win32',false,['--verify-zhiying']),true)
+  assert.equal(locations.useNative('win32',false,['--film-native']),true)
+  assert.equal(locations.useNative('win32',false,['--film-wsl']),false)
+  assert.throws(()=>locations.useNative('win32',false,['--film-native','--film-wsl']))
+  assert.equal(locations.useNative('win32',true,[]),false) // old offline package
+  assert.equal(locations.useNative('linux',false,[]),false)
+  assert.equal(locations.useNative('darwin',false,['--film-native']),true)
+})

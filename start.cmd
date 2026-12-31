@@ -31,7 +31,7 @@ if errorlevel 1 goto nowSL
 "%SystemRoot%\System32\wsl.exe" -d Ubuntu --cd "%CD%" --exec /bin/bash tools/bootstrap/linux.sh win32-x64 %~1
 if errorlevel 1 goto fail
 if not "%~1"=="" exit /b 0
-start "" "%CD%\cache\clone\win32-x64\electron.exe" "%CD%\app"
+start "" "%CD%\cache\clone\win32-x64\electron.exe" "%CD%\app" --film-wsl
 exit /b %errorlevel%
 
 :nowSL

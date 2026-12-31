@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {join} from 'node:path'
 import {rememberGuide,reuseGuide} from '../plugins/film/dsh-film-engine/guides.js'
 import {voiceTiming,slotReport,draftTracks} from '../plugins/film/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
@@ -94,7 +95,7 @@ test('draft distinguishes a restarted turn from blocked speech without altering 
 
 
 test('automatic handoff reuses only the exact director text delivered this turn',()=>{
-  const path='/engine/skills/director.md',skill='skills/director.md'
+  const skill='skills/director.md',path=join('/engine',skill)
   const packet={skill,guide:'导演要求\n\nCheck sources.\n',required_fields:{brief:['sources']},
     contracts:{brief:{type:'object'}},human_approval_default:true,review_focus:['evidence']}
   const lines=packet.guide.trimEnd().split('\n').map((text,i)=>({number:i+1,text}))
