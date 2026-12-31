@@ -1,12 +1,12 @@
 import {rememberGuide,reuseGuide} from './guides.js'
 import {speak,voiceTool} from './cloud.js'
-import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard} from './approval.js'
+import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard,scriptRevision} from './approval.js'
 import {createHash} from 'node:crypto'
 import {writeFile,realpath} from 'node:fs/promises'
 import {join} from 'node:path'
 // Session-scoped adapter for the existing local OpenMontage tool provider.
 // No changes to the native profile bundles or to the engine's Python workflow.
-import {slotReport,draftTracks} from './timing.js'
+import {measureVoice,draftTracks,voiceScriptIssue} from './timing.js'
 import {AgentToolRegistry} from '/opt/run/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js'
 import {apply as collect} from '../../dsh-openmontage/index.js'
 export const name='film-engine'
@@ -17,7 +17,7 @@ if(!engineRoot?.startsWith('/'))throw new Error('未配置 Film 引擎目录。'
 // Only server-generated settings belong here. Keep the brief and attachments in the user message.
 function directorPrompt({id,duration,format,voice,mode}){
   const audio=voice
-    ? '脚本确认后，用 openmontage_voice 一次提交 project 和全部 segments。沿用指定音色，用 timing.cues 毫秒基准对齐画面与字幕，按 remainingMs 安排停顿，勿重复探测或盲目裁切；遇到 blocked 保留成功片段并说明阻塞，不循环重试。'
+    ? '脚本确认后，先用 openmontage_voice 一次提交 project 和全部 segments，再开始分镜。沿用指定音色，按 timing.cues 和 remainingMs 安排画面、字幕和停顿。逐段核对 slotCheck，超长时保留事实，自主修订脚本或时码，用 openmontage_patch 提交 revision、改动和新 review 重新确认脚本。确认后用全部新段落复核配音，原文未变自动复用。勿裁切；遇到 blocked 保留成功片段并说明阻塞，不循环重试。'
     : '本次不配音，不调用语音服务。让画面和短字幕独立讲清内容，给观众留足阅读时间。'
   return `你是 Film 的视频导演。用 OpenMontage 把本轮要求和附件做成观众能看懂的作品。目标是本地 MP4：${duration} 秒，${format}，30 fps。项目 ID：${id}。
 
@@ -81,13 +81,7 @@ export function apply(ctx){
       const target=requireReceipts(cfg,op,args)
       if(op==='voice'){
         if(!cfg.voice)throw new Error('本次配音未启用。')
-        const out=await speak(cfg,params,exec.signal)
-        cfg.tracks??=Object.create(null)
-        for(const [i,seg] of out.segments.entries()){
-          delete cfg.tracks[seg.id]
-          if(seg.file)cfg.tracks[seg.id]={...seg,text:params.segments[i].text.trim()}
-        }
-        return {...out,...slotReport(out.segments,cfg.windows)}
+        return measureVoice(cfg,params,exec.signal,speak)
       }
       if(op==='preview')params.duration=cfg.duration
       if(op==='draft')params.tracks=draftTracks(cfg)
@@ -103,9 +97,13 @@ export function apply(ctx){
         if(final&&(op==='checkpoint'||result.saved)){
           cp={stage:'compose',status:'awaiting_human',written:true}
         }
-        if(cp?.status==='awaiting_human'){
-          if(cp.written!==true)throw Error('此检查点已存在，不自动追认；请保留当前进度。')
-          cp=await resolveGate(ctx,cfg,exec,cp,args.review)
+        const revised=scriptRevision(cfg,target,result)
+        if(revised||cp?.status==='awaiting_human'){
+          if(!revised&&cp.written!==true)throw Error('此检查点已存在，不自动追认；请保留当前进度。')
+          cp=await resolveGate(ctx,cfg,exec,revised||cp,args.review)
+          if(revised)delete result.action
+          if(cp.stage==='script'&&cp.status==='completed'&&cfg.voice)
+            cp.action=voiceScriptIssue(cfg)||'分镜前先用 openmontage_voice 测量全部已确认段落，核对 slotCheck。超时须在分镜前用 patch 和新 review 复审脚本。'
           if(op!=='checkpoint'){
             result.checkpoint=cp
             if(cp.revision)result.revision=cp.revision

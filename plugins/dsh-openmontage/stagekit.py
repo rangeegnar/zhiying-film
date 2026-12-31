@@ -313,18 +313,21 @@ def stale_reviews(project, *, only=None):
     return result
 
 
-def script_windows(project):
+def section_windows(sections):
     """Match the centisecond grid used by the renderer; do not return prose."""
+    if not isinstance(sections,list) or not 1 <= len(sections) <= 64:
+        return []
+    return [dict(id=s['id'],startMs=10*round(s['start_seconds']*100),
+                 endMs=10*round(s['end_seconds']*100)) for s in sections]
+
+
+def script_windows(project):
     from film_artifacts import read
     raw=read(project/'artifacts/script.json')
     if not raw:
         return []
     try:
-        sections=json.loads(raw)['sections']
-        if not isinstance(sections,list) or not 1 <= len(sections) <= 64:
-            return []
-        return [dict(id=s['id'],startMs=10*round(s['start_seconds']*100),
-                     endMs=10*round(s['end_seconds']*100)) for s in sections]
+        return section_windows(json.loads(raw)['sections'])
     except (TypeError, ValueError, KeyError, OverflowError):
         return []
 
