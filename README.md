@@ -15,7 +15,7 @@
 先退出已在运行的客户端。在本机磁盘上克隆，然后按系统运行**一条**启动命令：
 
 ```sh
-git clone -b feature/native-desktop https://github.com/rangeegnar/zhiying-film.git
+git clone https://github.com/rangeegnar/zhiying-film.git
 cd zhiying-film
 ```
 
@@ -29,7 +29,7 @@ cd zhiying-film
 
 只安装不打开窗口：加 `--setup`。离线检查：加 `--doctor`。改完 Film 插件或公开主题，退出并重新运行即可重新装配，无需重下引擎。见 [前置条件、缓存和排错](BUILDING.md#源码启动与排错)。
 
-> **原生预览分支，非已发布的 0.1.7 安装包。** 首次进入使用独立数据目录，不导入 WSL 或 Docker 版会话、模型和项目。退出后可用 `.\start.cmd --wsl`（Ubuntu）、`bash start.sh --docker`（Mac）或 `bash start.sh`（Linux 原有 bubblewrap 模式）回到旧环境。不会静默切换。
+> **原生预览版与旧版 0.1.7 安装包不同。** Windows 由本仓库的 `start.cmd` 或原生在线安装器创建的快捷方式启动，旧版快捷方式不会自动升级。在「打开运行日志」里看最后一条 `Start`，`native` 表示原生，`wsl` 表示回退。原生模式使用独立数据目录，不导入 WSL 或 Docker 版会话、模型和项目。退出后可用 `.\start.cmd --wsl`（Ubuntu）、`bash start.sh --docker`（Mac）或 `bash start.sh`（Linux 原有 bubblewrap 模式）回到旧环境。不会静默切换。
 
 [贡献与本地验收](CONTRIBUTING.md) · [测试和性能基线](docs/engineering.md) · [发行流程](docs/releasing.md) · [更新日志](CHANGELOG.md)
 
@@ -63,6 +63,8 @@ Windows / Linux 同一安装配置首次切换资料库时，复制旧库中缺�
 4. 在侧栏点击「提交制作」。参数收起，侧栏显示制作过程及成片。按 `Ctrl+Alt+O`（Mac 为 `Cmd+Option+O`）打开项目资料目录。Windows 和 Linux 可按 `Ctrl+Shift+O` 打开独立成片库；macOS 在侧栏下载归档版本。
 
 输入 `/film` 时，当前编辑框的原生发送和模型选择会被暂时禁用。提交前删除该命令，面板关闭，原生控件恢复。删除命令不是取消已提交任务的操作。
+
+**修改后看哪一版？** 看板会跟随最新输出，正在播放或手动选中的旧版不会被强制跳走。若项目内有比片库更新的导出（例如 `hyperframes/render-v3.mp4`、项目根的 `cut-v3-refined.mp4` 或 `renders/` 下的导出），看板会把最新的完整文件单列为「工作预览」。它可以播放和下载，不是正式版本，也不继承上一版的审片结果。正式归档仍由 Film 工具完成，归档后看板自动显示新版本。
 
 ## 项目结构
 
