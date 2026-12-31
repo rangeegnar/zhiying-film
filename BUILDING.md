@@ -50,6 +50,8 @@ $HOME/.local/share/
 
 本机网关使用系统 Python 的 PyYAML 按请求读取生效的模型设置。请确认 `python3 -I -c "import yaml"` 可用（Ubuntu 包名 `python3-yaml`）。
 
+基础 CI、完整引擎测试和本地桌面验收见 [CONTRIBUTING.md](CONTRIBUTING.md)。普通 PR 不需要运行时归档或模型密钥。
+
 ### 可选：迁移推理等级
 
 在仓库根目录运行以下命令。输入是旧配置的副本，第二个参数是新版本的干净模板，输出必须是尚不存在的本地文件。不会自动替换正在使用的设置。
@@ -83,7 +85,7 @@ pwsh -NoProfile -File tools/electron.ps1
 .\cache\electron\electron.exe app --verify-zhiying
 ```
 
-脚本校验并解压 Electron 45.8.3。测试实例使用 `qa-native`，不请求真实模型，结果见 `checks/ui.log`，最后一行应为 `PASS VERIFY`。若要测试附件，可在 `tools/fixtures/` 放入一张测试 PNG 和一个测试 DOCX。没有该目录时跳过附件检查。
+脚本校验并解压 Electron 45.8.3。测试实例使用 `qa-library017`，不请求真实模型，结果见 `checks/ui.log`，最后一行应为 `PASS VERIFY`。若要测试附件，可在 `tools/fixtures/` 放入一张测试 PNG 和一个测试 DOCX。没有该目录时跳过附件检查。
 
 启动正常窗口：
 
