@@ -135,6 +135,79 @@ class Draft(unittest.TestCase):
         with self.assertRaises(ValueError):
             draft.instructions(sections,scenes,a)
 
+    def test_all_motion_violations_are_reported_together_in_timeline_order(self):
+        sections,_,args=design()
+        base=args['shots'][0]
+        moving=base['layers'][0]
+        still=dict(moving,move=[10,20,10,20])
+        label=dict(label='label',color='#ffffff',move=[0,0,60,0])
+        rows=[('alpha',[still,label]),('good',[moving]),('beta',[dict(moving,color=base['background'])]),
+              ('gamma',[still]),('only_labels',[label])]
+        scenes=[dict(id=name,start_seconds=i,end_seconds=i+1) for i,(name,_) in enumerate(rows)]
+        scenes[-1]['end_seconds']=5
+        args['shots']=[dict(base,id=name,layers=layers) for name,layers in reversed(rows)]
+        with self.assertRaises(ValueError) as caught:
+            draft.instructions(sections,scenes,args)
+        message=str(caught.exception)
+        self.assertRegex(message,'alpha.*beta.*gamma.*only_labels')
+        self.assertIn('1、3、4、5',message)
+        self.assertNotIn('good',message)
+        self.assertIn('标注',message)
+        for shot in args['shots']:
+            shot['layers']=[moving]
+        self.assertTrue(draft.instructions(sections,scenes,args)[0])
+
+    def test_equivalent_hex_colors_do_not_count_as_motion(self):
+        sections,scenes,args=design()
+        shot=args['shots'][0]
+        shot['background']='#abcdef'
+        layer=shot['layers'][0]
+        for color in ('#abcdef','#AbCdEf','#ABCDEF'):
+            layer['color']=color
+            with self.subTest(color=color),self.assertRaisesRegex(ValueError,'第 1 镜'):
+                draft.instructions(sections,scenes,args)
+            self.assertEqual(layer['color'],color)
+        layer['color']='#ABCdEe'
+        art,_=draft.instructions(sections,scenes,args)
+        self.assertIn(draft.rgb(layer['color']),art)
+        # Multiple shots, out of input order; the paper shot is still exempt.
+        shots=[dict(shot,id=str(i),layers=[dict(layer,color=color)]) for i,color in
+               enumerate(('#ABCDEF','#ABCdEe','#AbCdEf','#abcdef','#abcdef'),1)]
+        shots[3]['figure']='f1-0123456789abcdef-01'
+        shots[4]['background']='#ABCDEF'
+        args['shots']=shots[::-1]
+        scenes=[dict(id=str(i),start_seconds=i-1,end_seconds=i) for i in range(1,6)]
+        with self.assertRaisesRegex(ValueError,'第 1、3、5 镜'):
+            draft.instructions(sections,scenes,args)
+
+    def test_motion_errors_exempt_only_the_figure_in_a_mixed_draft(self):
+        sections,_,args=design()
+        scenes=[dict(id='paper',start_seconds=0,end_seconds=2),dict(id='draw',start_seconds=2,end_seconds=5)]
+        label=dict(label='A',move=[10,20,12,20],color='#ffffff')
+        shot=args['shots'][0]
+        args['shots']=[dict(shot,id='paper',figure='f1-0123456789abcdef-01',layers=[label]),
+                       dict(shot,id='draw',layers=[label])]
+        with self.assertRaises(ValueError) as caught:
+            draft.instructions(sections,scenes,args)
+        message=str(caught.exception)
+        self.assertIn('draw',message)
+        self.assertNotIn('paper',message)
+        args['shots'][1]['layers']=shot['layers']
+        self.assertTrue(draft.instructions(sections,scenes,args)[0])
+
+    def test_long_ids_cannot_truncate_motion_diagnostics(self):
+        sections,_,args=design()
+        args['duration']=64
+        scenes=[dict(id='long_scene_name_'+str(i),start_seconds=i,end_seconds=i+1) for i in range(64)]
+        base=args['shots'][0]
+        base['layers'][0]['move']=[0,0,0,0]
+        args['shots']=[dict(base,id=s['id']) for s in scenes]
+        with self.assertRaises(ValueError) as caught:
+            draft.instructions(sections,scenes,args)
+        message=str(caught.exception)
+        self.assertIn('、'.join(map(str,range(1,65))),message)
+        self.assertLess(len(message),1100)
+
     def test_path_limits_and_inert_captions(self):
         self.assertEqual(draft.path_data('M0 0 L 3 6,7 2 Z'),'m 0 0 l 3 6 7 2')
         for path in ['<script>', 'M0 0 L100000 0 6 7','m 3 1 L5 0',r'M0 0 {\p0}']:
