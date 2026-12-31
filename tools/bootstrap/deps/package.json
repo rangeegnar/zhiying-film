@@ -1,0 +1,1 @@
+{"name":"film-runtime","private":true,"dependencies":{"@deepseek-ai/dsh":"0.4.0-rc.1","@deepseek-ai/dsh-web-frontend":"0.4.0-rc.1"}}

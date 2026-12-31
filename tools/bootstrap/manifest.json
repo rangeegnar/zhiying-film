@@ -1,0 +1,59 @@
+{
+  "electron": "45.8.3",
+  "desktop": {
+    "win32-x64": "ecd177071a451c969516cc945187ea1c9dcd5c95804c852081e8d36a994c7600",
+    "linux-x64": "274b637d90afc70e027efac2423161769b4ccc953c3af248d0287af6e6fe5d4c",
+    "darwin-x64": "f95e531c5e2c6ecc4f867b9b8f3e5d636115e4f4cd55b34acc74ff43e6119a5b",
+    "darwin-arm64": "84f1ec67f762bcdefc201c230cbbf289259e9e095ff7327094f6a3c9776a9cb2"
+  },
+  "downloads": {
+    "source.tar.gz": [
+      "https://codeload.github.com/OpenMontageInc/OpenMontage/tar.gz/cdf36a075870201b164c1d865c00dbf7243c9ac0",
+      "ac650fe46eb8e3ca815a896b60b5965184efdf7677143e3495a23d3f5fb310b0"
+    ],
+    "python.tgz": [
+      "https://releases.astral.sh/github/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "b1b490d2bd4345cf064f50dbaca19ada9a98b226beb8f3c2a17d39196c1e080a"
+    ],
+    "node.tgz": [
+      "https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.22.3.tgz",
+      "6d747cda21df616c78e9ed4f8a816cbacd25f24c1abb4d9aa26773d000e24bd9"
+    ],
+    "npm.tgz": [
+      "https://registry.npmjs.org/npm/-/npm-11.6.2.tgz",
+      "585f95094ee5cb2788ee11d90f2a518a7c9ef6e083fa141d0b63ca3383675a20"
+    ],
+    "ffmpeg.whl": [
+      "https://files.pythonhosted.org/packages/a0/2d/43c8522a2038e9d0e7dbdf3a61195ecc31ca576fb1527a528c877e87d973/imageio_ffmpeg-0.6.0-py3-none-manylinux2014_x86_64.whl",
+      "c7e46fcec401dd990405049d2e2f475e2b397779df2519b544b8aab515195282"
+    ],
+    "ffprobe.tgz": [
+      "https://registry.npmjs.org/@ffprobe-installer/linux-x64/-/linux-x64-5.2.0.tgz",
+      "8b6b2e34bad5ea7cfbe1914185145f514f620f24203a1a421e8d00a698bf8e61"
+    ],
+    "chrome.zip": [
+      "https://remotion.media/chromium-headless-shell-linux-x64-149.0.7790.0.zip?clear",
+      "f11d8e76f043a8a70c7ebdae2834f94370ad329ed997ddcdfd5dbcd803f53f76"
+    ],
+    "fonts.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto-cjk/fonts-noto-cjk_20240730+repack1-1build1_all.deb",
+      "be378a571b8f49b4b9146f7d13b31990950d35ee3e0bf1999f554c3ed5670dc0"
+    ],
+    "alsa.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2t64_1.2.15.3-1ubuntu1_amd64.deb",
+      "bf19fe95f14e25c770fcdbe5e70e7d44bb4a9b1bedf58f239e86d4c677b7d10a"
+    ],
+    "nspr.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/main/n/nspr/libnspr4_4.38.2-1ubuntu1_amd64.deb",
+      "2f28284b35765aaccad1785ab017425e1ca378c395256331f9c662d04335d43f"
+    ],
+    "nss.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/main/n/nss/libnss3_3.120-1ubuntu2_amd64.deb",
+      "2d6d4480a86b0fbc9d36a61c50d5480b2f8c931845bc5392c5374f7a2108e22b"
+    ],
+    "unzip.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/main/u/unzip/unzip_6.0-29ubuntu1_amd64.deb",
+      "1f6f2bdcde84641e89c9367a7a99d90e990efa3e487a8d625241c2f9c55db5f4"
+    ]
+  }
+}

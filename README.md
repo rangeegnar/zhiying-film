@@ -6,7 +6,26 @@
 
 知映把 DeepSeek Harness 的原版前端和 OpenMontage 工作流接到同一个桌面窗口。桌面快捷方式为「DSH」，窗口沿用 DeepSeek Harness 名称和原版图标，隐藏顶部菜单栏但保留快捷键。本项目不修改两个上游项目的源码，不是上游或学校的官方客户端。
 
-> 这是源码仓库，不包含安装包、第三方运行环境、模型密钥、个人会话或校园启动素材。不能只运行 `npm install`。见 [构建与验证](BUILDING.md)。
+## 从源码启动
+
+先退出已在运行的客户端。在本机磁盘上克隆，然后按系统运行**一条**启动命令：
+
+```sh
+git clone https://github.com/rangeegnar/zhiying-film.git
+cd zhiying-film
+```
+
+| 系统 | 启动命令 | 首次准备 |
+| --- | --- | --- |
+| Windows x64 | `.\start.cmd`（或双击） | WSL 2，名为 `Ubuntu` 的发行版，先打开一次并创建普通用户 |
+| Linux x64 | `bash start.sh` | 推荐 Ubuntu 24.04+ / Debian 12+ 图形桌面，允许 bubblewrap 隔离 |
+| macOS Intel / Apple Silicon | `bash start.sh` | 先打开 Docker Desktop，允许挂载仓库与项目目录，支持 linux/amd64 |
+
+第一次联网下载并校验依赖，在本机装配后打开 **DeepSeek Harness**。预留 15 GB；不必自己准备 Node、引擎目录或模型密钥。Windows 的 Ubuntu 和 Linux 需要系统 Python 3.11+，缺少系统包时先提示再安装。再次启动仍用上面的命令。进入会话输入 `/film` 即可看到插件；真实制作需要自行配置服务。
+
+只安装不打开窗口：加 `--setup`。离线检查：加 `--doctor`。改完 Film 插件或公开主题，退出并重新运行即可重新装配，无需重下引擎。见 [前置条件、缓存和排错](BUILDING.md#源码启动与排错)。
+
+> 这是开发入口，不是免依赖安装包。仓库不分发第三方运行环境、密钥、会话或个人素材。macOS 仍需真机验证。
 
 [贡献与本地验收](CONTRIBUTING.md) · [测试和性能基线](docs/engineering.md) · [发行流程](docs/releasing.md) · [更新日志](CHANGELOG.md)
 
@@ -16,7 +35,7 @@
 
 公开版不附校徽校名、校训图形、丽娃河插画、花狮开场或字体文件。已有个人版用户可在本地选择复用旧版主题，见 [本地构建](BUILDING.md#校园主题与本机复用)。从 0.1.7 起，公开版内置不含私人素材的华师红主题。
 
-## 安装与资料
+## 本地打包后的安装与资料
 
 先结束制作并退出旧版。Windows 运行 Setup.exe（需要 WSL 2 Ubuntu），Linux x64 运行 `sh DSH-0.1.7-linux-x64.run`，macOS 解压后运行 `DSH-Install/Install.command`（需要 Docker Desktop 支持 linux/amd64，预览版尚未在 Mac 真机验证）。这些是本地构建方式，不是上游官方安装包。
 

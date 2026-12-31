@@ -1,5 +1,26 @@
 # 从源码验证与构建
 
+## 源码启动与排错
+
+使用 [README 的启动命令](README.md#从源码启动) 即可，**不必再执行下方的手工装配步骤**。启动器不会创建系统快捷方式，不要求管理员身份启动 Electron，不修改 DSH 和 OpenMontage 源码。普通启动会读取本机同一用户已有的 Film 设置；`--setup` 和 `--doctor` 不启动 Host、不连接模型、不迁移配置。首次进入后请自行配置模型。先退出旧客户端，避免争用同一工作区。
+
+| 用途 | Windows | Linux / macOS |
+| --- | --- | --- |
+| 初始化并启动 | `.\start.cmd` | `bash start.sh` |
+| 只准备依赖和本地构建 | `.\start.cmd --setup` | `bash start.sh --setup` |
+| 离线检查前置条件、Electron 压缩包和四个运行时归档 | `.\start.cmd --doctor` | `bash start.sh --doctor` |
+
+- **Windows**：在本地盘克隆，不放在 UNC 路径。若缺 WSL，按系统要求在管理员终端执行 `wsl --install -d Ubuntu`，必要时重启，打开 Ubuntu 完成用户初始化。在 `wsl -l -v` 确认 Ubuntu 使用版本 2，主目录应为 `/home/<用户名>`。启动在 Windows 终端执行，不需要 PowerShell 7、WSLg 或 Windows Python。
+- **Linux / WSL 后端**：推荐 Ubuntu 24.04+、Debian 12+ x86_64，普通用户，系统 `/usr/bin/python3` 3.11+、PyYAML、curl、CA 证书、GNU tar、gzip、dpkg、fontconfig、bubblewrap。脚本只在交互终端得到同意后才调用 sudo 安装缺失包；非交互环境会打印所需命令。若旧系统 Python 版本不足，请换用受支持的发行版。Linux 还需要图形会话及 GTK、NSS、ALSA、GBM 等库。若命名空间或 Electron 沙箱受限，请让系统管理员配置相应权限，不要禁用沙箱。
+- **macOS**：Docker Desktop 需可用，Apple Silicon 需启用 amd64 模拟；不要在路径中使用逗号。原生 Electron 使用与本地预览包相同的 `python:3.11` 容器后端。源码版默认创建 `~/DSH Film/Projects`，不会接管没有标记的已有目录。位置记录在未跟踪的 `film-library.txt`；保留资料库、标记及 Docker 的数据和成片卷。系统包、Docker 镜像标签由本机环境管理，不属于下述哈希锁。
+- **下载与恢复**：需要能访问 GitHub 及其下载域、npm、PyPI、Astral、Remotion、Ubuntu 软件源。[清单](tools/bootstrap/manifest.json) 固定上游归档与 SHA-256，Python 依赖锁定 x64 wheel，JS 使用锁文件和 `npm ci --ignore-scripts`。中断后重新执行原命令；下载器会尝试续传并复核，校验错误时不解包。不要关闭 TLS 或跳过哈希。详见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+- **缓存与开发**：Electron 在 `cache/clone`，后端安装缓存位于 Linux 的 `~/.cache/zhiying-bootstrap` 或 Mac 的 `film-bootstrap-cache` Docker 卷。初次装配的四个归档、前端和版本标记在 `build/`，哈希表为 `host/archives.json`。平时重启检查版本标记和插件输入；`--doctor` 才全量复核归档。修改现有的 Film 源文件或主题后重启即可；新增插件文件须加入 `tools/prepare.py` 白名单。已有用户配置不会被新模板覆盖。
+- **重新装配或撤销**：不覆盖手工构建。若检测到旧构建、清单不一致或依赖版本变更，退出客户端，将 `build/` 和 `host/archives.json` 一起移到仓库外备份，必要时也移走 `cache/clone`，再运行 `--setup`。还原时移走新构建并将原文件放回。不要删除用户目录、模型配置、项目库、归档或 Docker 数据卷。源码版不是独立于已安装客户端的测试账户。
+
+离线回归：在 Linux / WSL 仓库根目录执行 `python3 -IB tests/bootstrap_test.py`。这不会下载依赖或启动桌面。装配成功后可按下文运行 Host 握手与引擎预检，不需要真实模型。
+
+## 手工装配（已有完整离线依赖时）
+
 桌面端用各平台的 Electron；DSH Host 与 OpenMontage 使用 Linux x64 运行时。Windows 通过 WSL 2 Ubuntu、Linux 本机通过 bubblewrap、macOS 通过 Docker Desktop 运行后端。下面以 Windows + WSL 为例装配三个包。请将本仓库克隆到 Windows 本地 NTFS 盘，并从 WSL 的 `/mnt/<盘符>/...` 访问同一目录。以下命令分别在标明的终端、仓库根目录执行。
 
 ```powershell
