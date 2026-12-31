@@ -45,6 +45,36 @@ class Candidates(unittest.TestCase):
 
 
 class AssetIsolation(unittest.TestCase):
+    def test_partial_legacy_restore_requires_both_sources_or_removing_the_reference(self):
+        from film_assemble import assemble, pending
+        from film_artifacts import digest
+        stem = 'f1-'+'b'*16
+        key = stem+'-01'
+        for remaining in ('artifacts/figures-'+stem+'.json', 'assets/figures/'+key+'.png'):
+            with self.subTest(remaining=remaining), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp).resolve()
+                html = project/'hyperframes/index.html'
+                state = project/'.film-drafts/assembly.json'
+                block = dict(id='art', source=f'<img src="{key}.png">')
+                first = assemble(project, dict(blocks=[block]))
+                self.assertNotIn('figureHashes',json.loads(state.read_bytes()))
+                present = project/remaining
+                present.parent.mkdir(parents=True)
+                present.write_bytes(b'{}')
+                copy = html.parent/(key+'.png')
+                copy.write_bytes(b'not the source')
+                with self.assertRaisesRegex(ValueError, '恢复.*移除'):
+                    pending(project,verify=True)
+                with self.assertRaisesRegex(ValueError, '恢复.*移除'):
+                    assemble(project,dict(blocks=[], revision=first['revision']))
+                self.assertEqual(digest(state.read_bytes()),first['revision'])
+                self.assertEqual(digest(html.read_bytes()),first['published'])
+                changed = dict(id='art',source='<svg/>')
+                assemble(project,dict(blocks=[changed],revision=first['revision']))
+                self.assertFalse(pending(project,verify=True))
+                self.assertEqual(copy.read_bytes(),b'not the source')
+                self.assertEqual(present.read_bytes(),b'{}')
+
     def test_explicit_references_from_rows_are_pinned_once_across_draft_and_publish(self):
         from film_assemble import assemble
         from film_artifacts import digest

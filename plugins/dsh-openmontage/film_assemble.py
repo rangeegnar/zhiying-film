@@ -110,11 +110,9 @@ def pending(project, *, verify=False):
     if not verify:
         return False
     pins = book.get('figureHashes')
-    if not pins and not (pins is None and (project/'assets/figures').is_dir()):
-        return False
     content = read(project/'hyperframes/index.html')
-    if pins is None:
-        # A pre-pin project must derive its dependencies from its published document.
+    if not pins:
+        # A partial restore may have the index but not the original image directory.
         pins, _ = bindings(project, content or b'', {}, [], {})
     if pins:
         if digest(content) != book['published']:

@@ -225,6 +225,21 @@ class Paper(unittest.TestCase):
         with patch.object(workflow,'BASE',self.p.parent):
             self.assertEqual(workflow.composition(self.p),dest)
             (dest/(key+'.png')).write_bytes(film_figures.load(self.p,other)[1])
+            for pattern in ('figures','figures-f1-*.json','.film-drafts'):
+                with self.subTest(omitted=pattern), tempfile.TemporaryDirectory(dir=self.p.parent) as folder:
+                    project = Path(folder).resolve()
+                    shutil.copytree(self.p,project,dirs_exist_ok=True,ignore=shutil.ignore_patterns(pattern))
+                    if pattern == '.film-drafts':
+                        # No Film assembly state: a hand-written composition is not ours to bind.
+                        self.assertEqual(workflow.composition(project),project/'hyperframes')
+                        continue
+                    with patch.object(workflow,'run',side_effect=AssertionError('started external tool')):
+                        with self.assertRaisesRegex(ValueError,'论文图'):
+                            workflow.preview(dict(times=[1]),project)
+                        with self.assertRaisesRegex(ValueError,'论文图'):
+                            workflow.render(dict(needsAudio=False),project,project/'renders/test.mp4')
+                    with self.assertRaisesRegex(ValueError,'论文图'):
+                        assemble(project,dict(blocks=[],revision=digest(state.read_bytes())))
             with self.assertRaisesRegex(ValueError, '论文图'):
                 workflow.composition(self.p)
             with self.assertRaisesRegex(ValueError, '论文图'):

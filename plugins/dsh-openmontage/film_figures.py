@@ -5,7 +5,7 @@ import re
 import struct
 from time import monotonic
 
-from film_artifacts import LIMIT, digest, encode, read, write
+from film_artifacts import LIMIT, checked, digest, encode, read, write
 
 MAX_PAGES, MAX_IMAGES, MAX_BYTES = 48, 18, 16 * 1024 * 1024
 ID = re.compile(r'(f1-[0-9a-f]{16})-[0-9]{2}')
@@ -163,11 +163,16 @@ def bindings(project, content, prior, ids, inherited):
         if len(active) > MAX_IMAGES:
             raise ValueError('单片论文图超出候选预算')
     pins = {key: sha for key,sha in prior.items() if key in active}
-    # Older compositions had no pins. Only adopt a literal name with a project index;
-    # never trust the staged copy as the source of its own expected hash.
+    # In an old unpinned composition either source is evidence of a managed file.
+    # A staged copy alone cannot establish its identity.
     for key in sorted(active - pins.keys() - incoming.keys()):
-        if _index(project, ID.fullmatch(key)[1]).is_file():
-            pins[key] = load(project,key)[0]['sha256']
+        index = checked(_index(project, ID.fullmatch(key)[1]))
+        original = checked(_file(project,key))
+        if not index.exists() and not original.exists():
+            continue
+        if not index.is_file() or not original.is_file():
+            raise ValueError(f'论文图 {key} 来源不完整，请恢复图索引和原图或移除该引用')
+        pins[key] = load(project,key)[0]['sha256']
     for key,(entry,_,_) in incoming.items():
         if key in prior and prior[key] != entry['sha256']:
             raise ValueError('论文图来源已变化，请重新选择')
