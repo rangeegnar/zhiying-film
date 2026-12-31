@@ -146,7 +146,13 @@ def prepare(args):
             output(marker,flow.encode())
         require(marker.read_text()==flow,'已有项目流程不一致，请换 ID')
         report.update(project=rel(p),created=created,checkpoints=[k for k in stages if (p/('checkpoint_'+k+'.json')).is_file()])
-        if src:report['paper']=extract(src,p)
+        if src:
+            report['paper']=extract(src,p)
+            if report['paper']['figures'].get('sheet'):
+                report['paper']['note'] += ('有需要时先 read_image 看 figures.sheet，读 figures.index，'
+                    '其中 file 相对 projectDir。结合原页、图注核实关系，记录页码和图号。'
+                    '可选原图、增强、重绘或完全原创；不凭图猜测曲线数值。'
+                    '终审对照来源检查单位、图例和关键结论。')
         report['first_stage']=stagekit.next_packet(ROOT,p,manifest)
         # Native DSH spills long tool messages at 50k. The attachment is a
         # single-line JSON file and isn't visible to the isolated shell.
@@ -362,7 +368,7 @@ def draft(args,p):
         from film_refine import save_motion
         path=save_motion(p,result['name'],sections,scenes,args,figures)
         result.update(source=rel(path),fromRough=result['name'])
-    return dict(result,next_step='初稿已归档。核对抽帧后继续精修。HyperFrames 首次编排用 fromRough 继承初稿。')
+    return dict(result,next_step='初稿已归档。核对抽帧后继续精修。可用 fromRough 逐镜复用、增强或重构，也可自由编排。')
 
 
 def render(args,p,v):

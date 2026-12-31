@@ -74,6 +74,36 @@ test('Film counts retries, spill files and failed checkpoint writes without leak
   assert(!JSON.stringify(x).includes('private'))
 })
 
+test('trace separates rough, cut and review, excludes paper titles and missing usage',()=>{
+  const rows=[]
+  function push(type,time,data={}){rows.push({type,time,data})}
+  function result(time,body){
+    push('tool/result',time,{message:{content:[{type:'text',text:JSON.stringify(body)}]}})
+  }
+  push('turn/start',10)
+  push('command/done',11,{text:'视频制作 · film-0123456789ab'})
+  result(12,{paper:{figures:{count:2,cached:false,elapsed_ms:17,index:'private',limit:'private'}}})
+  push('step/start',13)
+  push('assistant/message',15,{usage:{inputTokens:9,outputTokens:4,cacheReadTokens:6}})
+  result(16,{protected:true,version:1,technical_pass:true,rough:true})
+  push('step/start',18)
+  push('assistant/message',20,{usage:{inputTokens:11,outputTokens:8}})
+  result(24,{protected:true,version:2,technical_pass:true,rough:false})
+  push('step/start',25)
+  push('assistant/message',26,{})
+  result(27,{checkpoint:{stage:'compose',status:'awaiting_human'}})
+  assert.equal(profile(rows)[0].reviewedMs,undefined)
+  result(30,{checkpoint:{stage:'compose',status:'completed',written:true}})
+  push('turn/end',31)
+  const [t]=profile(rows)
+  assert.deepEqual([t.firstRoughMs,t.firstRefinedMs,t.reviewedMs],[6,14,20])
+  assert.deepEqual(t.paperFigures,{count:2,cached:false,elapsedMs:17})
+  assert.deepEqual(t.tokensToRough,{inputTokens:9,outputTokens:4,cacheReadTokens:6})
+  assert.deepEqual(t.tokensToCut,{inputTokens:20,outputTokens:12,cacheReadTokens:6})
+  assert.equal(t.usageMissing,1)
+  assert(!JSON.stringify(t).includes('private'))
+})
+
 test('overall spare time does not conceal a single slot overrun or mutate inputs',()=>{
   const input=Object.freeze([Object.freeze({id:'a',seconds:1.001}),Object.freeze({id:'b',seconds:.5})])
   const windows=[{id:'a',startMs:0,endMs:1000},{id:'b',startMs:1000,endMs:3000}]
