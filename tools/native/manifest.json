@@ -1,0 +1,68 @@
+{
+  "win32-x64": {
+    "python.tgz": [
+      "https://releases.astral.sh/github/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "75454ad2bff6ccd362b42fef35fce26edcd49716d8df47fb68ef0161c579da91"
+    ],
+    "node.tgz": [
+      "https://registry.npmjs.org/node-win-x64/-/node-win-x64-24.22.3.tgz",
+      "e284d488d0c7ed4cac1661a5af10a034e42a112689b329f4d0e2551e868462fd"
+    ],
+    "ffprobe.tgz": [
+      "https://registry.npmjs.org/@ffprobe-installer/win32-x64/-/win32-x64-5.1.0.tgz",
+      "97992b5e3b651c7df625831fd369eecc5ec0e9532ac98921138b1c4fbc8de96e"
+    ],
+    "ffmpeg.whl": [
+      "https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl",
+      "02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a"
+    ],
+    "chrome.zip": [
+      "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-headless-shell-win64.zip",
+      "7ad3b156ffc0c19e6cb6ecb2767c00b4d97496425d1792688e1a98bed58e8ccd"
+    ]
+  },
+  "darwin-arm64": {
+    "python.tgz": [
+      "https://releases.astral.sh/github/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "4b206adc9ae9d1e0cb8047e46321f441a1161f5aa894b9ec4a9aa2a48b7b120b"
+    ],
+    "node.tgz": [
+      "https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-arm64.tar.gz",
+      "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd"
+    ],
+    "ffprobe.tgz": [
+      "https://registry.npmjs.org/@ffprobe-installer/darwin-arm64/-/darwin-arm64-5.0.1.tgz",
+      "27069fc32879761968823c3ce5353d3c6573f5df7d83d40b60bc2d878e886d39"
+    ],
+    "ffmpeg.whl": [
+      "https://files.pythonhosted.org/packages/40/5c/f3d8a657d362cc93b81aab8feda487317da5b5d31c0e1fdfd5e986e55d17/imageio_ffmpeg-0.6.0-py3-none-macosx_11_0_arm64.whl",
+      "b1ae3173414b5fc5f538a726c4e48ea97edc0d2cdc11f103afee655c463fa742"
+    ],
+    "chrome.zip": [
+      "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+      "8f64b835cbc04ab0a6f6cf014fcf5b1acd97bc386045e96d5e3d8fddc9714a54"
+    ]
+  },
+  "darwin-x64": {
+    "python.tgz": [
+      "https://releases.astral.sh/github/python-build-standalone/releases/download/20261211/cpython-3.11.18%2B20261211-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "e4d5c8d75b214febac5924dc5435dad1ec76026c0c7ce3d05615436a0a1c4386"
+    ],
+    "node.tgz": [
+      "https://registry.npmjs.org/node-darwin-x64/-/node-darwin-x64-24.22.3.tgz",
+      "6bb16ac59176fd4d7d972fbc6f0ca768b7d4fd39dbeb9e8b4572a44c6a702a1e"
+    ],
+    "ffprobe.tgz": [
+      "https://registry.npmjs.org/@ffprobe-installer/darwin-x64/-/darwin-x64-5.1.0.tgz",
+      "efe50b1fc86deb59a0263013a3f2c08ad5771ad1258a436e117e44b75ec8bd47"
+    ],
+    "ffmpeg.whl": [
+      "https://files.pythonhosted.org/packages/da/58/87ef68ac83f4c7690961bce288fd8e382bc5f1513860fc7f90a9c1c1c6bf/imageio_ffmpeg-0.6.0-py3-none-macosx_10_9_intel.macosx_10_9_x86_64.whl",
+      "9d2baaf867088508d4a3458e61eeb30e945c4ad8016025545f66c4b5aaef0a61"
+    ],
+    "chrome.zip": [
+      "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-x64/chrome-headless-shell-mac-x64.zip",
+      "07deeee4d25bd2e561f7c5c215dd777e0d691f2088956f73d473323a8d3075a8"
+    ]
+  }
+}

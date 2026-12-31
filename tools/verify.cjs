@@ -32,15 +32,18 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  const actions=menu.items.flatMap(m=>m.submenu.items).filter(m=>m.type!=='separator')
  const shortcuts=actions.map(m=>m.accelerator||m.role).filter(Boolean)
  step('MENU visible='+main.isMenuBarVisible()+' autoHide='+main.isMenuBarAutoHide()+' shortcuts='+shortcuts.join(','))
- assert.equal(main.isMenuBarVisible(),false,'Top menu still visible')
+ const mac=process.platform==='darwin'
+ if(!mac)assert.equal(main.isMenuBarVisible(),false,'Top menu still visible')
  for(const binding of ['Ctrl+Shift+O','Alt+F4','Ctrl+R','undo','redo','copy','paste','cut','selectall','zoomin','zoomout','resetzoom','togglefullscreen']){
    assert(actions.some(m=>[m.accelerator,m.role].some(k=>k?.toLowerCase()===binding.toLowerCase())),binding)
  }
- wc.sendInputEvent({type:'keyDown',keyCode:'Alt',modifiers:['alt']})
- wc.sendInputEvent({type:'keyUp',keyCode:'Alt'})
- await delay(180)
- assert(!main.isMenuBarVisible())
- step('PASS menu hidden; Alt does not reveal it; accelerator and editing roles retained')
+ if(!mac){
+   wc.sendInputEvent({type:'keyDown',keyCode:'Alt',modifiers:['alt']})
+   wc.sendInputEvent({type:'keyUp',keyCode:'Alt'})
+   await delay(180)
+   assert(!main.isMenuBarVisible())
+   step('PASS menu hidden; Alt does not reveal it; accelerator and editing roles retained')
+ }else step('PASS macOS global menu, accelerator and editing roles retained')
  assert(!menu.items.flatMap(m=>[m,...m.submenu.items]).some(m=>m.label.includes('知映')))
  step('PASS stock name and native menu')
  const theme=!flags.includes('--without-theme')
@@ -67,7 +70,7 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  step('Start '+wc.getURL()+' '+(await page()).slice(0,170).replaceAll('\n','|'))
  await photo('home')
  step(await run('JSON.stringify([...document.querySelectorAll("button")].map(b=>b.ariaLabel||b.title).filter(Boolean).slice(0,27))'))
- assert.equal(wc.getURL(),'dsh-app://app/')
+ assert.equal(wc.getURL(),'dsh-app://app/','Unexpected desktop URL')
  const controls='[contenteditable="true"]'
  const newbtn=await run('Array.from(document.querySelectorAll("button")).find(e=>/(?:Film|mon5).*新建会话|New session in .*(?:Film|mon5)/.test(e.ariaLabel))?.ariaLabel')
  if(newbtn){await click('button[aria-label="'+newbtn+'"]');await delay(920)}
@@ -77,7 +80,23 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  assert(!(await run('!!document.querySelector("[data-brand=zhiying]")')))
  assert(!(await page()).includes('知映 · mon5'))
  assert(/探索未至之境|Into the Unknown/.test(await page()))
- assert.equal(await run('!!document.querySelector(".ec-title")'),theme)
+ assert.equal(await run('!!document.querySelector(".ec-mast")'),theme,'Landing page theme')
+ // On narrow desktops DSH initially unmounts the left sidebar, including
+ // its brand slot. Open it through the real UI before checking the title.
+ const openLeft='button[aria-label="打开侧边栏"],button[aria-label="Open sidebar"]'
+ const closeLeft='button[aria-label="收起侧边栏"],button[aria-label="Close sidebar"]'
+ const has=selector=>run('!!document.querySelector('+JSON.stringify(selector)+')')
+ const collapsed=await has(openLeft)
+ if(collapsed){
+   await click(openLeft)
+   await wait(()=>has(closeLeft))
+ }
+ assert.equal(await has('.ec-title'),theme,'Expanded sidebar theme')
+ if(collapsed){
+   await click(closeLeft)
+   await wait(()=>has(openLeft))
+   step('PASS narrow desktop sidebar opens and closes')
+ }
  step('PASS DSH landing page and selected theme')
  await run('document.querySelector(\'[contenteditable=true]\').focus()')
  const opened=Date.now()
@@ -126,7 +145,7 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  assert(await run('!document.querySelector('+JSON.stringify(pane)+')'))
  assert(await run('!document.querySelector("button[inert][aria-disabled=true]")'))
  step('PASS delete closes and unlocks')
- const fixtures=path.join(__dirname,'fixtures')
+ const fixtures=process.env.FILM_QA_FIXTURES||path.join(__dirname,'fixtures')
  if(!docs&&fs.existsSync(fixtures)){
    const files=fs.readdirSync(fixtures).filter(x=>/\.(docx|png)$/.test(x)).map(x=>[x,fs.readFileSync(path.join(fixtures,x)).toString('base64')])
    await run('(()=>{const input=document.querySelector("input[type=file]");const list=new DataTransfer();for(const [n,b] of '+JSON.stringify(files)+'){list.items.add(new File([Uint8Array.from(atob(b),s=>s.charCodeAt(0))],n,{type:n.endsWith("png")?"image/png":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}))}input.files=list.files;input.dispatchEvent(new Event("change",{bubbles:true}))})()')
@@ -138,7 +157,8 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
    assert((await page()).includes('2 个附件'))
    step('PASS Image and Office attachments')
  }else step('SKIP attachment UI: optional tools/fixtures missing')
- assert(!main.isMenuBarVisible())
+ if(mac)assert.equal(require('electron').Menu.getApplicationMenu().items[0].label,'DeepSeek Harness')
+ else assert(!main.isMenuBarVisible())
  if(docs){
    assert.equal(shots.size,3,'需要两个默认插件和正常动画才能更新 README')
    const folder=path.resolve(__dirname,'../docs/screenshots')

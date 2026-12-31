@@ -32,14 +32,14 @@ def write(path, data):
     if len(data) > LIMIT:
         raise ValueError('文件过大')
     checked(path).parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        try:
+    f = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(f.name)
+    try:
+        with f:
             f.write(data)
-            f.flush()
-            tmp.replace(checked(path))
-        finally:
-            tmp.unlink(missing_ok=True)
+        tmp.replace(checked(path))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def encode(data):

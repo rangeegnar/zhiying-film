@@ -6,6 +6,7 @@ import {mkdir,realpath,writeFile,rename,unlink,stat} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
+import {join,relative} from 'node:path'
 const run=promisify(execFile),root=process.env.FILM_ENGINE_ROOT
 export function voiceTool(){
   return defineTool({name:'openmontage_voice',description:'按本次用户已选定的云端音色，为确认的脚本合成 MP3。一次传入全部段落；音色不可由工具更换。blocked 时停止，不自动重试。',timeoutMs:190000,
@@ -16,7 +17,7 @@ export function voiceTool(){
 }
 async function verify(path,signal){
   if(await realpath(path)!==path)throw Error()
-  const result=await run(root+'/.local-setup/bin/ffprobe',['-v','error','-protocol_whitelist','file','-f','mp3','-show_entries','stream=codec_name:format=duration','-of','json',path],{timeout:6500,signal})
+  const result=await run(process.env.HYPERFRAMES_FFPROBE_PATH||join(root,'.local-setup/bin/ffprobe'),['-v','error','-protocol_whitelist','file','-f','mp3','-show_entries','stream=codec_name:format=duration','-of','json',path],{timeout:6500,signal,windowsHide:true})
   const d=JSON.parse(result.stdout),n=Number(d.format?.duration)
   if(!d.streams?.some(x=>x.codec_name==='mp3')||!Number.isFinite(n)||n<=0)throw Error('invalid MP3')
   return +n.toFixed(3)
@@ -32,11 +33,11 @@ export async function speak(cfg,args,signal){
     const key=createHash('sha256').update(JSON.stringify([route.provider,route.model,route.id,text,s.retake?randomUUID():''])).digest('hex').slice(0,28)
     queue.set(key,text);jobs.push({id:s.id,key})
   }
-  const project=root+'/projects/'+cfg.id
+  const project=join(root,'projects',cfg.id)
   if(await realpath(project)!==project||!(await stat(project+'/.dsh-openmontage')).isFile())throw Error('请先准备视频项目。')
   let dir=project
   for(const seg of ['assets','audio']){
-    dir+='/'+seg
+    dir=join(dir,seg)
     await mkdir(dir,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e})
     if(await realpath(dir)!==dir)throw Error('无效音轨目录')
   }
@@ -45,7 +46,7 @@ export async function speak(cfg,args,signal){
     while(pending.length&&!blocked){
       signal?.throwIfAborted()
       const [key,text]=pending.shift()
-      const path=dir+'/cloud-'+key+'.mp3',tmp=dir+'/.'+randomUUID()+'.part'
+      const path=join(dir,'cloud-'+key+'.mp3'),tmp=join(dir,'.'+randomUUID()+'.part')
       try{
         const exists=await stat(path).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e})
         let seconds
@@ -59,7 +60,7 @@ export async function speak(cfg,args,signal){
           signal?.throwIfAborted()
           await rename(tmp,path)
         }
-        results.set(key,{status:exists?'cached':'generated',file:path.slice(root.length+1),seconds})
+        results.set(key,{status:exists?'cached':'generated',file:relative(root,path).replaceAll('\\','/'),seconds})
       }catch{
         await unlink(tmp).catch(()=>{})
         signal?.throwIfAborted()

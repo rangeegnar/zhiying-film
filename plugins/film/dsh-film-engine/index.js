@@ -3,7 +3,7 @@ import {speak,voiceTool} from './cloud.js'
 import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard} from './approval.js'
 import {createHash} from 'node:crypto'
 import {writeFile,realpath} from 'node:fs/promises'
-import {join} from 'node:path'
+import {join,isAbsolute} from 'node:path'
 // Session-scoped adapter for the existing local OpenMontage tool provider.
 // No changes to the native profile bundles or to the engine's Python workflow.
 import {slotReport,draftTracks} from './timing.js'
@@ -12,7 +12,7 @@ import {apply as collect} from '../../dsh-openmontage/index.js'
 export const name='film-engine'
 export const inject=['tools','agents','sandboxPolicy','userQuestions']
 const engineRoot=process.env.FILM_ENGINE_ROOT
-if(!engineRoot?.startsWith('/'))throw new Error('未配置 Film 引擎目录。')
+if(!engineRoot||!isAbsolute(engineRoot))throw new Error('未配置 Film 引擎目录。')
 
 // Only server-generated settings belong here. Keep the brief and attachments in the user message.
 function directorPrompt({id,duration,format,voice,mode}){

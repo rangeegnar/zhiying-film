@@ -16,6 +16,8 @@ python3 -m venv .venv
 
 ## 可信本机验收
 
+原生预览按 [启动表](README.md#从源码启动) 分别追加 `--doctor`、`--smoke` 和 `--verify`。后两者使用临时目录，只有界面验证需要图形会话，合成附件由脚本生成。不要用真实模型验证引导程序。原生入口、依赖或安装包改动需在相应 OS 核对安装、握手和归档拒写，报告平台、测试范围及跳过原因。下方手工装配方式适用于旧运行时。
+
 只对已审查的代码执行下列命令，不能把 fork 的工作流交给带个人数据或密钥的机器。依赖按 [BUILDING.md](BUILDING.md) 准备；使用公开配置。不要把运行时、日常会话截图或完整日志上传到 PR。
 
 1. **完整测试**：设置 `FILM_TEST_ROOT` 指向已安装依赖并包含测试样本的 OpenMontage 源码根，在 Linux / WSL 执行 `"$FILM_TEST_ROOT/.venv/bin/python" -IB tools/check_offline.py --full`。需要 PyYAML 和 jsonschema。缺失根目录或仍有跳过均失败。

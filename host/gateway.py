@@ -42,16 +42,26 @@ def loadkey():
             m=re.fullmatch(r'\s*(?:export\s+)?OPENAI_API_KEY\s*=\s*([^\s#]+)\s*(?:#.*)?',line)
             if m:return m[1].strip("'\"")
     return ''
-class Gate(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):
+class Gate(socketserver.ThreadingMixIn,getattr(socketserver,'UnixStreamServer',socketserver.TCPServer)):
     daemon_threads=True
     allow_reuse_address=False
     def handle_error(self,*args):pass
 class API(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
+    def authorized(self):
+        import hmac
+        token=getattr(self.server,'token',None)
+        if not token:return True
+        actual=self.headers.get('Authorization','').encode()
+        if hmac.compare_digest(actual,('Bearer '+token).encode()):return True
+        self.send_error(403)
+        return False
     def do_GET(self):
+        if not self.authorized():return
         if self.path!='/v1/models':return self.send_error(404)
         self.forward(None)
     def do_POST(self):
+        if not self.authorized():return
         if self.path not in self.server.remaining:return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
@@ -86,6 +96,18 @@ class API(http.server.BaseHTTPRequestHandler):
 def serve(path,test):
     s=Gate(str(path),API)
     s.profile=pathlib.Path(path).parent.parent/'home/.dsh/profiles/web/cordis.patch.yml'
+    return start(s,test)
+
+
+def serve_native(profile, token, test):
+    if not token:raise ValueError('Gateway requires a session secret')
+    s=http.server.ThreadingHTTPServer(('127.0.0.1',18783),API)
+    s.profile=profile
+    s.token=token
+    return start(s,test)
+
+
+def start(s,test):
     s.test=test
     s.remaining={'/v1/chat/completions':240,'/v1/audio/speech':24,'/v1/images/generations':3}
     s.lock=threading.Lock()

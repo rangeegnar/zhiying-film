@@ -29,6 +29,7 @@ export function providers(ctx){
       const ref=!local&&profile?.apiKeyEnv
       const request=async(path,init={},ms=6500)=>{
         const headers={Accept:'application/json',...init.headers}
+        if(local&&process.env.FILM_NATIVE)headers.Authorization='Bearer '+process.env.CHATECNU_API_KEY
         if(!local){
           let key
           if(ref){
