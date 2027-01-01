@@ -351,6 +351,185 @@ class Draft(unittest.TestCase):
             before = before.replace(expand(old,1000),expand(new,1000))
         self.assertEqual(html.read_text(encoding='utf-8'),before)
 
+    def seeded(self, count, blocks, *, staged=False):
+        import tempfile
+        from film_refine import fingerprint, install
+        sections,_,args = design()
+        args['duration'] = count
+        scenes = [dict(id=str(i),start_seconds=i,end_seconds=i+1) for i in range(count)]
+        args['shots'] = [dict(args['shots'][0],id=s['id']) for s in scenes]
+        args['approvalKey'] = fingerprint(sections,scenes)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        project = Path(tmp.name).resolve()
+        cli = project/'runtime/hyperframes/bin'
+        for folder in (cli.parent/'dist/vendor/npm/gsap@fixture/dist',project/'hyperframes'):
+            folder.mkdir(parents=True)
+            (folder/'gsap.min.js').write_bytes(b'// fixture')
+        first = install(project,dict(fromRough='rough-v1.mp4',blocks=blocks,draft=staged),
+                        args,sections,scenes,cli)
+        return project,first
+
+    def test_deferred_rebuild_matches_one_pass_even_at_64_shots(self):
+        from film_assemble import assemble, pending
+        for count in (6,64):
+            with self.subTest(count=count):
+                changes = [dict(id=f'rebuild{i}',source='<g id="slot{{0}}"/>',rows=[[str(i)]])
+                           for i in range(1,count+1)]
+                control,_ = self.seeded(count,changes)
+                project,first = self.seeded(count,changes[:1],staged=True)
+                html = project/'hyperframes/index.html'
+                self.assertTrue(pending(project))
+                self.assertFalse(html.exists())
+                update = assemble(project,dict(revision=first['revision'],blocks=changes[::-1]))
+                self.assertEqual(update['blocks'],first['blocks'])
+                self.assertFalse(pending(project))
+                self.assertEqual(html.read_bytes(),(control/'hyperframes/index.html').read_bytes())
+                self.assertTrue(html.read_bytes().endswith(b'</html>'))
+                last = assemble(project,dict(revision=update['revision'],
+                    blocks=[dict(id='rebuild2',source='<g id="replacement"/>')]))
+                self.assertEqual(last['blocks'],first['blocks'])
+                self.assertIn(b'replacement',html.read_bytes())
+                self.assertNotIn(b'slot2"',html.read_bytes())
+
+    def test_seed_conflicts_never_lose_authored_blocks_or_publish_orphans(self):
+        from film_assemble import assemble
+        project,first = self.seeded(6,[dict(id='detail1',source='<g/>'),
+                                        dict(id='rebuild2',source='<rect/>')])
+        state = project/'.film-drafts/assembly.json'
+        html = project/'hyperframes/index.html'
+        def block(key):
+            return dict(id=key,source='<g id="change"/>')
+        previous = assemble(project,dict(revision=first['revision'],blocks=[block('scene3')]))
+        before = (state.read_bytes(),html.read_bytes())
+        self.assertTrue(assemble(project,dict(revision=first['revision'],
+                                              blocks=[block('rebuild4')]))['conflict'])
+        for ids in [('rebuild1',),('detail2',),('rebuild3',),('rebuild7',),('detail0',),
+                    ('rebuild4','detail4'),('scene4','rebuild4'),('rebuild5','end5')]:
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                assemble(project,dict(revision=previous['revision'],blocks=list(map(block,ids))))
+            self.assertEqual((state.read_bytes(),html.read_bytes()),before)
+        # Free compositions do not reserve shot names.
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d).resolve()
+            base = assemble(p,dict(blocks=[block('detail1')]))
+            self.assertEqual(assemble(p,dict(revision=base['revision'],blocks=[block('rebuild1')]))['blocks'],2)
+
+    def test_deferred_rebuild_rejects_detached_order_and_restores_no_old_art(self):
+        from film_assemble import assemble, pending
+        project,first = self.seeded(6,[dict(id='detail1',source='<g id="earlier"/>')])
+        html = project/'hyperframes/index.html'
+        original = html.read_bytes()
+        clear = assemble(project,dict(revision=first['revision'],draft=True,
+                                      blocks=[dict(id='detail1',source='')]))
+        self.assertTrue(pending(project))
+        rebuild = dict(id='rebuild1',source='<rect id="new"/>')
+        order = [key for key in first['editable'] if key!='detail1']+['rebuild1']
+        for change in [dict(blocks=[rebuild],order=order),dict(blocks=[dict(rebuild,source=' ')]),
+                       dict(blocks=[dict(rebuild,rows=[['bad']])])]:
+            with self.assertRaises(ValueError):
+                assemble(project,dict(revision=clear['revision'],**change))
+            self.assertEqual(html.read_bytes(),original)
+            self.assertTrue(pending(project))
+        published = assemble(project,dict(revision=clear['revision'],blocks=[rebuild]))
+        self.assertFalse(pending(project))
+        self.assertEqual(published['blocks'],first['blocks'])
+        self.assertNotIn(b'earlier',html.read_bytes())
+        self.assertIn(b'<rect id="new"/></svg>',html.read_bytes())
+
+    def test_seed_order_cannot_nest_shots_or_guess_unmarked_frames(self):
+        import json
+        from film_artifacts import digest, encode
+        from film_assemble import assemble
+        project,first = self.seeded(6,[dict(id='look',source='.clip{}')])
+        html = project/'hyperframes/index.html'
+        state = project/'.film-drafts/assembly.json'
+        original = html.read_bytes()
+        order = list(first['editable'])
+        order.remove('end1')
+        order.insert(order.index('end2')+1,'end1')
+        with self.assertRaises(ValueError):
+            assemble(project,dict(revision=first['revision'],blocks=[],order=order))
+        self.assertEqual(digest(state.read_bytes()),first['revision'])
+        # Old seeds lack the trusted boundary. Refuse a new orphan slot, but
+        # keep edits to existing blocks available without migrating the book.
+        book = json.loads(state.read_bytes())
+        del book['roughFrames']
+        state.write_bytes(encode(book))
+        rev = digest(state.read_bytes())
+        with self.assertRaises(ValueError):
+            assemble(project,dict(revision=rev,blocks=[dict(id='rebuild2',source='<g/>')]))
+        self.assertEqual(html.read_bytes(),original)
+        self.assertEqual(digest(state.read_bytes()),rev)
+        assemble(project,dict(revision=rev,blocks=[dict(id='detail2',source='<g id="test"/>')]))
+        self.assertIn(b'<g id="test"/></svg>',html.read_bytes())
+
+    def test_legacy_split_book_cannot_validate_or_revise_a_stray_or_duplicate_slot(self):
+        import json
+        from film_artifacts import digest, encode
+        from film_assemble import assemble, pending
+        replacement = dict(id='rebuild2',source='<rect id="updated"/>')
+        for stray,duplicate in [(True,True),(True,False),(False,True),(False,False)]:
+            with self.subTest(stray=stray, duplicate=duplicate):
+                project,_ = self.seeded(6,[dict(id='rebuild2',source='<g/>')])
+                state = project/'.film-drafts/assembly.json'
+                html = project/'hyperframes/index.html'
+                book = json.loads(state.read_bytes())
+                del book['roughFrames']
+                blocks = book['blocks']
+                order = list(blocks)
+                if stray:
+                    order.append(order.pop(order.index('rebuild2')))
+                if duplicate:
+                    blocks['detail2'] = dict(id='detail2',source='')
+                    order.insert(order.index('end2'),'detail2')
+                book['blocks'] = {k:blocks[k] for k in order}
+                content = ''.join(blocks[k]['source'] for k in order).encode()
+                book['published'] = digest(content)
+                html.write_bytes(content)
+                state.write_bytes(encode(book))
+                before = (state.read_bytes(),content)
+                args = dict(revision=digest(before[0]),blocks=[replacement])
+                if stray or duplicate:
+                    with self.assertRaises(ValueError):
+                        pending(project,verify=True)
+                    with self.assertRaises(ValueError):
+                        assemble(project,args)
+                    self.assertEqual((state.read_bytes(),html.read_bytes()),before)
+                else:
+                    assemble(project,args)
+                    self.assertFalse(pending(project,verify=True))
+                    self.assertIn(b'<rect id="updated"/></svg>',html.read_bytes())
+
+    def test_rebuild_does_not_mix_new_art_with_custom_blocks_in_the_same_shot(self):
+        from film_assemble import assemble, pending
+        extra = dict(id='authorExtra',source='<text>note</text>')
+        replace = dict(id='rebuild2',source='<rect/>')
+        for anchor in ('detail2','end2'):
+            with self.subTest(anchor=anchor):
+                project,first = self.seeded(6,[dict(id='rebuild1',source='<g/>')])
+                state = project/'.film-drafts/assembly.json'
+                html = project/'hyperframes/index.html'
+                order = list(first['editable'])
+                order.insert(order.index(anchor),extra['id'])
+                combined = ['rebuild2' if k=='detail2' else k for k in order]
+                with self.assertRaises(ValueError):
+                    assemble(project,dict(revision=first['revision'],blocks=[extra,replace],order=combined))
+                edited = assemble(project,dict(revision=first['revision'],blocks=[extra],order=order))
+                before = (state.read_bytes(),html.read_bytes())
+                self.assertFalse(pending(project,verify=True))
+                with self.assertRaises(ValueError):
+                    assemble(project,dict(revision=edited['revision'],blocks=[replace]))
+                combined.remove(extra['id'])
+                combined.insert(combined.index('scene2'),extra['id'])
+                with self.assertRaises(ValueError):
+                    assemble(project,dict(revision=edited['revision'],blocks=[replace],order=combined))
+                self.assertEqual((state.read_bytes(),html.read_bytes()),before)
+                # Another shot may still be rebuilt without losing the custom content.
+                assemble(project,dict(revision=edited['revision'],blocks=[dict(replace,id='rebuild3')]))
+                self.assertIn(extra['source'].encode(),html.read_bytes())
+
     def test_voice_must_match_and_fit(self):
         sections,scenes,args=design()
         args.update(needsAudio=True)
