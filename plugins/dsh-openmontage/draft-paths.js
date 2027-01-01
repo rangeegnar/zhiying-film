@@ -1,24 +1,27 @@
 import {createRequire} from 'node:module'
 import {isAbsolute,join} from 'node:path'
 
+// Only local draft validation can throw this, before the worker is started.
+export class DraftPreflightError extends Error {}
+
 // Only the pinned composer supplies the converter. Never resolve a package in
 // a project or load any authored markup. The worker still validates the result.
 const require=createRequire(import.meta.url)
 function geometry(value,field){
   if(typeof value!=='string'||value.length>4096)
-    throw Error(field+' 需要 4096 字符内的 SVG 路径，可用 symbols 复用图形')
+    throw new DraftPreflightError(field+' 需要 4096 字符内的 SVG 路径，可用 symbols 复用图形')
   if(!/^\s*M[MLCZlczHhVvQqAa0-9,\s.+-]+$/.test(value)||/[a-zA-Z,]\s*,|,\s*(?:[a-zA-Z]|$)/.test(value))
-    throw Error(field+' 只接受路径数据，移笔须用大写 M，不含标签或样式')
+    throw new DraftPreflightError(field+' 只接受路径数据，移笔须用大写 M，不含标签或样式')
   const number=/[+-]?(?:[0-9]*\.)?[0-9]+/g
   if(/[.+-]/.test(value.replace(number,''))||value.match(number)?.some(n=>Math.abs(Number(n))>8192))
-    throw Error(field+' 需要有效数字，坐标范围 ±8192')
+    throw new DraftPreflightError(field+' 需要有效数字，坐标范围 ±8192')
   if(/^[MLCZ0-9,\s.+-]+$/.test(value))return value
   // Remotion coerces invalid arc flags to false. Reject instead of changing
   // which side of the arc the director selected.
   for(const [,params] of value.matchAll(/[Aa]([^a-zA-Z]*)/g)){
     const args=params.match(number)||[]
     if(args.some((v,i)=>(i%7===3||i%7===4)&&v!=='0'&&v!=='1'))
-      throw Error(field+' 的圆弧标志只能是 0 或 1')
+      throw new DraftPreflightError(field+' 的圆弧标志只能是 0 或 1')
   }
   // The native host splits the pinned installation from the writable studio.
   // In the sandbox the same dependency is mounted read-only under the engine.
@@ -38,7 +41,7 @@ function geometry(value,field){
     const path=serializeInstructions(parts)
     if(path.length<=4096&&/^[MLCZ0-9,\s.+-]+$/.test(path))return path
   }catch{}
-  throw Error(field+' 不能转换为 4096 字符内的绝对路径，请核对参数或使用 M/L/C/Z')
+  throw new DraftPreflightError(field+' 不能转换为 4096 字符内的绝对路径，请核对参数或使用 M/L/C/Z')
 }
 
 export function draftPaths(args){
@@ -54,7 +57,7 @@ export function draftPaths(args){
     // figure against this project's index, not a path supplied by the caller.
     if(shot&&Object.hasOwn(shot,'figure')&&!Object.hasOwn(shot,'layers'))return shot
     if(!Array.isArray(shot?.layers)||shot.layers.length>32)
-      throw Error(`shots[${i}] 图层上限 32，仅论文图可省略图层`)
+      throw new DraftPreflightError(`shots[${i}] 图层上限 32，仅论文图可省略图层`)
     return {...shot,layers:shot.layers.map((layer,j)=>
       Object.hasOwn(layer,'path')?{...layer,path:geometry(layer.path,`shots[${i}].layers[${j}].path`)}:layer)}
   })
