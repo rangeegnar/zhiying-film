@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'dsh-openmontage'))
 from workflow import ROOT, locked, pidpath, require
 from film_artifacts import checked, read, write, encode, digest
+from film_figures import scene_sources
 import stagekit
 from lib.checkpoint import (CANONICAL_STAGE_ARTIFACTS, read_checkpoint,
                             write_checkpoint, validate_checkpoint)
@@ -214,6 +215,14 @@ def advance(project, request):
         result['action'] = '已记录本次确认，继续下一阶段，保留全部检查与审片。'
         try:
             result['next_stage'] = stagekit.next_packet(ROOT, project, manifest)
+            if stage == 'scene_plan' and request.get('paperRefs'):
+                sources = scene_sources(docs['scene_plan'].get('scenes'), request['paperRefs'])
+                if sources:
+                    result['paperSources'] = sources
+                    result['action'] += ('paperSources 按已确认的分镜顺序列出图表候选（shots 从 1 起）。'
+                        '核对来源和可读性，适合时优先把 figure 填到对应的 shot.figure，按需标注或裁切；'
+                        '同一来源不必重复展示，重绘更清楚时可不用。')
+                    stagekit.fit_packet(result['next_stage'], result)
         except Exception:
             result['action'] += '请用 openmontage_stage 读取下一阶段。'
     return result

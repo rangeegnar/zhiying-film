@@ -167,10 +167,10 @@ def prepare(args):
         if src:
             report['paper']=extract(src,p)
             if report['paper']['figures'].get('sheet'):
-                report['paper']['note'] += ('有需要时先 read_image 看 figures.sheet，读 figures.index，'
-                    '原图按索引 id 查 projectDir 下的 assets/figures/<id>.png。结合原页、图注核实关系，记录页码和图号。'
-                    '可选原图、增强、重绘或完全原创；不凭图猜测曲线数值。'
-                    '终审对照来源检查单位、图例和关键结论。')
+                report['paper']['note'] += ('支持看图时先 read_image 看 figures.sheet，按需读 figures.index 和 projectDir 下的 assets/figures/<id>.png。'
+                    '方案阶段就考虑原图。用户未另行指定时，能清晰传达关键证据的图表优先直接用原图加讲解标注。'
+                    '用到图表时在分镜 description 或 information_role 写明原页和图号或表号。'
+                    '不合适可自由改绘或不用；改绘保留来源，不从曲线猜数。终审核对比例、单位、图例和结论。')
         report['first_stage']=stagekit.next_packet(ROOT,p,manifest)
         # Native DSH spills long tool messages at 50k. The attachment is a
         # single-line JSON file and isn't visible to the isolated shell.

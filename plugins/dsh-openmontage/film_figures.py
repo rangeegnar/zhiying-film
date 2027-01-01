@@ -10,12 +10,17 @@ from film_artifacts import LIMIT, checked, digest, encode, read, write
 MAX_PAGES, MAX_IMAGES, MAX_BYTES = 48, 18, 16 * 1024 * 1024
 ID = re.compile(r'(f1-[0-9a-f]{16})-[0-9]{2}')
 FILENAME = re.compile(rb'(?<![\w.-])(' + ID.pattern.encode() + rb')\.png(?![\w.-])')
-CAPTION = re.compile(r'^(?:fig(?:ure)?\.?|图)\s*(?:[A-Z][.-]?)?[0-9一二三四五六七八九十]+', re.I)
+CAPTION = re.compile(r'^(?:fig(?:ure)?\.?|table|图|表)\s*(?:[A-Z][.-]?)?[0-9一二三四五六七八九十]+', re.I)
 # Narrower than crop detection: never turn a prefix of 10, 1.2, S1 or 1(a) into 1.
 NUMBER = re.compile(
-    r'(?:(?<![a-z0-9_])fig(?:ure)?\.?|图)[ \t\u00a0]*'
+    r'((?<![a-z0-9_])(?:fig(?:ure)?\.?|table)|图|表)[ \t\u00a0]*'
     r'((?:[a-z][.-]?)?[0-9]{1,4}(?:[.-][0-9]{1,4})?|[一二三四五六七八九十]{1,4})'
     r'(?![a-z0-9_一二三四五六七八九十]|[.–—-][0-9]|[ \t]*[(（][a-z0-9][)）])', re.I | re.ASCII)
+
+
+def _label(match):
+    # Preserve bare figure keys. Tables have their own namespace.
+    return ('Table ' if match[1].lower() in ('table','表') else '') + match[2].upper()
 
 
 def numbered(items):
@@ -26,7 +31,7 @@ def numbered(items):
         match = isinstance(caption,str) and NUMBER.match(caption)
         if not match or type(item.get('page')) is not int or not 1 <= item['page'] <= MAX_PAGES:
             continue
-        label = match[1].upper()
+        label = _label(match)
         if label in refs:
             refs[label] = None  # ambiguous, including multiple panels under one title
         else:
@@ -45,11 +50,37 @@ def note_mentions(refs, text, page):
         for match in NUMBER.finditer(line.lstrip()):
             if not match.start():
                 continue
-            entry = refs.get(match[1].upper())
+            entry = refs.get(_label(match))
             if entry:
                 pages = entry['mentions']
                 if len(pages) < 3 and page not in pages:
                     pages.append(page)
+
+
+def scene_sources(scenes, refs):
+    """Link explicit references in approved scenes. Do not select artwork or echo prose."""
+    if not refs or not isinstance(scenes, list) or len(scenes) > 64:
+        return []
+    sources = {}
+    for n, scene in enumerate(scenes, 1):
+        fields = [scene.get(k) for k in ('description','information_role','overlay_notes')]
+        if isinstance(scene.get('required_assets'), list):
+            fields.extend(scene['required_assets'])
+        for text in fields:
+            if not isinstance(text, str):
+                continue
+            for match in NUMBER.finditer(text):
+                key = _label(match)
+                entry = refs.get(key)
+                if not entry:
+                    continue
+                if key not in sources:
+                    name = key if key.startswith('Table ') else 'Figure '+key
+                    sources[key] = dict(source=name, page=entry['page'], figure=entry['id'], shots=[])
+                shots = sources[key]['shots']
+                if not shots or shots[-1] != n:
+                    shots.append(n)
+    return list(sources.values())
 
 
 def _near(a, b, dx, dy):
@@ -359,11 +390,11 @@ def prepare(doc, project, sha):
             if digest(read(sheet)) != index['sheet_sha256']:
                 raise ValueError('论文图预览不一致')
             report['sheet'] = sheet.relative_to(project.parent.parent).as_posix()
-            report['hint'] = '先看拼图，再查索引和原页。区域与图注仅为候选，可自由弃用；页码从 1 开始。'
+            report['hint'] = '先看拼图，再查索引和原页。区域与图注仅为候选；页码从 1 开始。'
             refs = numbered(index['items'])
             if refs:
                 report['references'] = refs
-                report['hint'] += 'references 按图号列出候选 ID、原图页 page 和正文疑似提及页 mentions，仅供定位，不代表已核实。'
+                report['hint'] += 'references 按编号列出候选 ID、原图页 page 和正文疑似提及页 mentions；图 1 查 "1"，表 1 查 "Table 1"。仅供定位，不代表已核实。'
         else:
             report['hint'] = '没有可靠候选图，按正文或原页继续，不虚构图表。'
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError):

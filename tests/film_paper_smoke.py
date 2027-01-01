@@ -93,6 +93,28 @@ class Paper(unittest.TestCase):
         self.assertEqual(again['references'],first['references'])
         self.assertEqual(index.read_bytes(),source)
 
+    def test_plot_and_table_on_same_page_keep_distinct_sources_for_draft(self):
+        with pdf.open() as doc:
+            page = doc.new_page(width=400, height=500)
+            page.draw_rect((60,60,240,170), color=None, fill=(0,.2,1))
+            page.insert_text((60,195),'Figure 1: Overview')
+            page.draw_rect((60,220,240,290))
+            page.insert_text((70,256),'A      B')
+            page.insert_text((60,312),'Table 1: Results')
+            page = doc.new_page()
+            page.insert_text((45,55),'Compare Table 1 and Fig. 1.')
+            doc.save(self.source)
+        first = self.extract()['figures']
+        refs = first['references']
+        self.assertEqual(set(refs),{'1','Table 1'})
+        self.assertEqual(self.extract()['figures']['references'],refs)
+        self.assertTrue(all(v['mentions']==[2] for v in refs.values()))
+        rows = film_figures.scene_sources([dict(description='Table 1'),dict(description='Fig. 1')],refs)
+        assets = film_figures.selected(self.p,rows)
+        self.assertEqual([assets[row['figure']][0]['caption'] for row in rows],
+                         ['Table 1: Results','Figure 1: Overview'])
+        self.assertNotIn('Results',json.dumps(rows))
+
     def test_no_images_and_bounded_pages(self):
         with pdf.open() as doc:
             for _ in range(3):

@@ -119,14 +119,24 @@ class FilmApproval(unittest.TestCase):
         self.assertEqual(doc['approval']['status'], 'approved')
         self.assertNotIn('approved_budget_usd', doc['approval'])
         for stage, name in [('script','script'),('scene_plan','scene_plan'),('assets','asset_manifest')]:
-            result = self.save(name)
+            data = self.sample(name)
+            if stage == 'scene_plan':
+                data['scenes'][0]['description'] = 'Compare Table 2 with the baseline.'
+            result = self.save(name,data)
             self.assertEqual(result['checkpoint']['status'], 'awaiting_human')
             kw = {}
             if stage == 'scene_plan':
                 with self.assertRaisesRegex(ValueError, '脚本检查点'):
                     self.call(mode, 'inspect' if mode=='manual' else 'auto', stage, scriptStamp=receipt['scriptStamp'])
                 kw['scriptStamp'] = self.a.digest((self.p/'checkpoint_script.json').read_bytes())
+                kw['paperRefs'] = {'Table 2':dict(id='f1-'+'a'*16+'-03',page=2,mentions=[])}
             receipt = self.complete(mode, stage, **kw)
+            if stage == 'scene_plan':
+                self.assertEqual(receipt['paperSources'],[
+                    dict(source='Table 2',page=2,figure='f1-'+'a'*16+'-03',shots=[1])])
+                self.assertNotIn('paperSources',(self.p/'checkpoint_scene_plan.json').read_text())
+            else:
+                self.assertNotIn('paperSources',receipt)
             if stage == 'script':
                 self.revise_before_scenes(mode, receipt)
         edits = dict(self.sample('edit_decisions'), render_runtime='remotion')
