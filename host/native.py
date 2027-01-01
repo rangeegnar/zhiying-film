@@ -112,7 +112,7 @@ def prepare(state, base, opt):
     return profile/'cordis.patch.yml'
 
 
-def launch(state, base, files, opt, secret, archive, port):
+def launch(state, base, files, opt, secret, archive, port, *, first_start=False):
     home,studio=state/'home',state/'studio'
     tmp=state/'tmp'
     writable=[studio/'projects',home,state/'workspace']
@@ -142,6 +142,8 @@ def launch(state, base, files, opt, secret, archive, port):
     command=[files['node'],HOST/'native-entry.mjs',files['dsh'],'web','--patch',state/'desktop.yml',
              '--no-open','--host','127.0.0.1','--port',str(port)]
     if WIN:
+        if first_start:
+            command.insert(0, '--warm-locales')
         command=[sys.executable,'-IB','-X','utf8',HOST/'windows_worker.py',*command]
     elif sys.platform=='linux':
         command=[sys.executable,'-IB',HOST/'linux_worker.py',*writable,tmp,'--',*command]
@@ -230,6 +232,7 @@ def run(state,opt):
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
     with exclusive(state/'host.lock'):
         send(phase='plugins')
+        first_start = not (state/'home').exists()
         profile=prepare(state,base,opt)
         secret=secrets.token_urlsafe(40)
         archive=film_archive.serve_native(state/'studio',secrets.token_urlsafe(40))
@@ -242,7 +245,8 @@ def run(state,opt):
                     s.bind(('127.0.0.1',0))
                     port=s.getsockname()[1]
                 send(phase='host')
-                supervise(launch(state,base,files,opt,secret,archive,port),state,opt,port)
+                child = launch(state,base,files,opt,secret,archive,port,first_start=first_start)
+                supervise(child,state,opt,port)
             finally:
                 api.shutdown()
                 api.server_close()
