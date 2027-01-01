@@ -22,6 +22,7 @@ app.commandLine.appendSwitch('lang','zh-CN')
 app.commandLine.appendSwitch('disable-background-networking')
 protocol.registerSchemesAsPrivileged([{scheme:'dsh-app',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true,codeCache:true}}])
 let main,child,quitting=false,started=false,cookie='',endpoint='',boot,ending=false
+const fetchHost=native&&process.platform==='win32'?require('./startup-requests.cjs')(fetch):fetch
 fs.mkdirSync(store,{recursive:true})
 const logfile=path.join(store,'startup.log')
 if(fs.existsSync(logfile)&&fs.statSync(logfile).size>260000)fs.renameSync(logfile,logfile+'.old')
@@ -128,7 +129,7 @@ async function route(req){
   headers.set('cookie',cookie)
   headers.set('accept-encoding','identity')
   try{
-    const r=await fetch(endpoint+u.pathname+u.search,{method:req.method,body:req.body||undefined,headers,redirect:'manual',duplex:'half',signal:req.signal})
+    const r=await fetchHost(endpoint+u.pathname+u.search,{method:req.method,body:req.body||undefined,headers,redirect:'manual',duplex:'half',signal:req.signal})
     if(r.status>=300&&r.status<400&&r.status!==304){await r.body?.cancel();return new Response(null,{status:403})}
     const h=new Headers(r.headers)
     for(const field of ['set-cookie','connection','content-length','content-encoding','transfer-encoding','keep-alive'])h.delete(field)
