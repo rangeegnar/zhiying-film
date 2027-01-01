@@ -40,11 +40,34 @@ class Paper(unittest.TestCase):
             page.set_rotation(90)
             doc.save(self.source)
 
-    def extract(self):
+    def read_pdf(self, **options):
         with patch.dict(os.environ, FILM_ENGINE_ROOT=str(self.root)):
             import workflow
         with patch.object(workflow, 'ROOT', self.root), patch.object(workflow, 'BASE', self.p.parent):
-            return workflow.extract(self.source, self.p)
+            return workflow.extract(self.source, self.p, **options)
+
+    def extract(self):
+        return self.read_pdf(find_figures=True)
+
+    def test_disabled_by_default_preserves_text_and_skips_even_cached_figures(self):
+        self.paper()
+        def text_only():
+            with patch.object(film_figures, 'prepare', side_effect=AssertionError), \
+                 patch.object(film_figures, 'note_mentions', side_effect=AssertionError):
+                result = self.read_pdf()
+            self.assertEqual(result.pop('figures'), dict(disabled=True, count=0))
+            self.assertIn('Raster', (self.root/result['text']).read_text(encoding='utf-8'))
+            return result
+        original = text_only()
+        self.assertFalse((self.p/'assets'/'figures').exists())
+        self.assertFalse(list((self.p/'artifacts').glob('figures-*.json')))
+        enabled = self.extract()
+        index = enabled.pop('figures')
+        self.assertEqual(index['count'], 2)
+        self.assertEqual(original, enabled)
+        self.assertEqual(text_only(), original)
+        self.assertTrue((self.root/index['sheet']).is_file())
+        self.assertTrue(self.extract()['figures']['cached'])
 
     def test_readonly_pdf_contact_sheet_and_reuse(self):
         self.paper()

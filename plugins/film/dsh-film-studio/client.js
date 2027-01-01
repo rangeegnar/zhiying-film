@@ -4,7 +4,7 @@
 window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   'use strict'
   const R=require('react'),h=R.createElement
-  const {Button,Pill,SegmentedControl,Input,Menu,IconChevronDownOutlineRegular,StateDot,DisclosureRow,Modal,IconPlayOutlineRegular,
+  const {Button,Pill,SegmentedControl,Switch,Input,Menu,IconChevronDownOutlineRegular,StateDot,DisclosureRow,Modal,IconPlayOutlineRegular,
     IconDownloadOutlineRegular,IconRefreshOutlineRegular,IconStopFillRegular}=require('@deepseek-ai/dsh-client-ui-primitives/client')
   const ID='dsh-film-studio',KIND='montage-video',ROOT=window.dshDesktopBoot?.filmRoot||'/home/film/mon5',BASE=ROOT+'/projects',LIBRARY=ROOT+'/film-library'
   const MB=1024*1024,MAX=256*MB
@@ -760,9 +760,11 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   function read(text){
     const tag=text.match(/^\/film\s*【视频：([^】\n]+)】\s*/u)
     const data=tag?.[1].split(' · ')
+    const findFigures=data?.length>6&&data.at(-1)==='论文找图'
+    if(findFigures)data.pop()
     if(data?.length===7&&productionModes.includes(data[6]))data.splice(6,0,'')
     const valid=!data||data.length===6||data.length===7||(data.length===8&&productionModes.includes(data[7]))
-    return {tag:tag?.[0]||text.match(/^\/film\s*/u)?.[0]||'',values:data&&valid?data:defaults,valid}
+    return {tag:tag?.[0]||text.match(/^\/film\s*/u)?.[0]||'',values:data&&valid?data:defaults,valid,findFigures:valid&&findFigures}
   }
   const {IconChevronRightOutlineRegular,IconChevronLeftOutlineRegular,IconNewChatOutlineRegular,IconSpeakerOutlineRegular,IconChevronUpOutlineRegular,IconSlidersTwoOutlineRegular}=require('@deepseek-ai/dsh-client-ui-primitives/client')
   const primary='var(--dsw-alias-label-primary)'
@@ -1035,7 +1037,7 @@ function filmTextChoice(value,preference){
     R.useEffect(refresh,[directory,refresh])
     const {texts,speech:models}=joinModels(selection.groups,configured(view),savedModels(view))
     const entries=texts.map(e=>({...e,id:modelKey(e.provider,e.model)}))
-    const {values:v,valid:validHeader}=read(draft.draft)
+    const {values:v,valid:validHeader,findFigures}=read(draft.draft)
     const mode=v[7]??productionModes[0]
     const current=selection.pending||selection.current
     const activeId=current&&modelKey(current.provider,current.model)
@@ -1055,10 +1057,11 @@ function filmTextChoice(value,preference){
     const valid=/^(?:[5-9]|[1-9]\d|[12]\d\d|300)$/.test(duration)
     const locked=!['plain','claimed'].includes(draft.phase)
     const busy=locked||!!selection.pending
-    function sync(next){
+    function sync(next,find){
       const old=shell.draftSnapshot,parsed=read(old.text)
       if(!filming(shell.state.getSnapshot())||locked||!parsed.tag)return
       const encoded=next.filter((x,i)=>i!==6||x)
+      if(find??parsed.findFigures)encoded.push('论文找图')
       const mark=encoded.join('|')===defaults.join('|')?'':'【视频：'+encoded.join(' · ')+'】 '
       const lead='/film '+mark,delta=lead.length-parsed.tag.length
       const shift=items=>(items||[]).map(item=>({...item,offset:item.offset+delta}))
@@ -1088,14 +1091,17 @@ function filmTextChoice(value,preference){
       '--dsw-alias-brand-primary':primary,'--dsw-alias-state-business-primary':primary}},
       h('div',{style:headline},
         h('strong',{style:{fontSize:17,fontWeight:600,color:primary}},'视频参数'),
-        h(Button,{size:'sm',variant:'ghost',icon:icon(IconRefreshOutlineRegular),disabled:locked,onClick:()=>{typing(null);sync(defaults)}},'恢复默认')),
+        h(Button,{size:'sm',variant:'ghost',icon:icon(IconRefreshOutlineRegular),disabled:locked,onClick:()=>{typing(null);sync(defaults,false)}},'恢复默认')),
       h('div',{style:{overflow:'auto',flex:'1 1 auto',minHeight:0,padding:'0 20px'}},
         h('div',{inert:locked?true:undefined},
           h('div',{style:{...group,borderTop:0}},
             field('制作模式',h(R.Fragment,null,
               h(SegmentedControl,{id:'film-mode',label:'制作模式',value:mode,
                 options:productionModes.map(t=>({value:t,label:t})),onChange:t=>put(7,t)}),
-              note(mode==='人工确认'?'关键节点由你确认后继续，保留完整审片。':'提交即授权本次制作自动推进，保留完整审片。')))),
+              note(mode==='人工确认'?'关键节点由你确认后继续，保留完整审片。':'提交即授权本次制作自动推进，保留完整审片。'))),
+            h('div',{style:align},caption('论文找图'),
+              h(Switch,{label:'论文找图',title:'从 PDF 提取图表，供本次制作选用',checked:findFigures,disabled:busy,
+                onChange:checked=>sync(read(shell.draftSnapshot.text).values,checked)}))),
           h('div',{style:group},
             h('div',{style:align},caption('模型配置'),
               h(Button,{variant:'ghost',size:'sm',title:'从设置刷新模型','aria-label':'从设置刷新模型',
@@ -1128,7 +1134,9 @@ function filmTextChoice(value,preference){
     const voice=info[6]==='无配音'?'':info[11]||info[6]
     const effort=info[8]
     const fields=[['文本模型',info[7]],['推理',effort],['视频时长',info[0]],['画面宽高比',info[1]],['输出分辨率',info[2]+' px · '+info[3]+' · MP4'],['视觉主题',info[4]],['配色方案',info[5]],['语音模型',voice?[info[12],info[10],voice].filter(Boolean).join(' · '):info[6]]]
-    const mode=info.length===(voice?14:11)&&productionModes.includes(info.at(-1))?info.at(-1):''
+    const hasPaper=info.length===(voice?15:12)&&['论文找图：开','论文找图：关'].includes(info.at(-2))
+    const mode=(hasPaper||info.length===(voice?14:11))&&productionModes.includes(info.at(-1))?info.at(-1):''
+    if(hasPaper)fields.unshift(['论文找图',info.at(-2).slice(-1)])
     if(mode)fields.unshift(['制作模式',mode])
     return h(DisclosureRow,{title:'视频参数',open,expandable:true,expandOnRowClick:true,onToggle:()=>toggle(x=>!x),
       headerAccessory:h('span',{style:style.note},[info[0],info[1],mode||info[7]].join(' · '))},
