@@ -8,6 +8,11 @@ from film_figures import bindings, verify_staged
 
 ID = re.compile(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}')
 SLOT = re.compile(r'\{\{([0-9]{1,3})\}\}')
+SHOT = re.compile(r'(detail|rebuild)([0-9]+)')
+# Old fromRough books have no marker. Recognize the generated structure, not
+# arbitrary free compositions that also happen to use names like "detail1".
+LEGACY_SEED = frozenset(('layout','look','player','scene1','end1',
+                         'captions','voice','timeline','motion','footer'))
 
 
 def expand(block, budget):
@@ -40,6 +45,25 @@ def expand(block, budget):
     return rendered
 
 
+def check_shots(book, order, exclusive=()):
+    """One slot per seeded shot. Only a promotion needs the shot to itself."""
+    if 'roughFrames' not in book and not LEGACY_SEED.issubset(order):
+        return
+    pos = {key:i for i,key in enumerate(order)}
+    last = pos['player']
+    for key in order:
+        slot = SHOT.fullmatch(key)
+        if not slot:
+            continue
+        n = slot[2]
+        start, end = pos.get('scene'+n,-1), pos.get('end'+n,-1)
+        if not last < start < pos[key] < end < pos['footer']:
+            raise ValueError(key+' 必须在对应镜头内，detail 和 rebuild 每镜只能有一个；请核对编排，原稿未改动')
+        if key in exclusive and end != start+2:
+            raise ValueError(key+' 所在镜头含其他手写块，保留原稿，请按现有块名修改或单独调整 order')
+        last = end
+
+
 def revise_shots(book, changes):
     """Promote an untouched detail slot in place, never after the HTML footer."""
     blocks = book['blocks']
@@ -50,14 +74,14 @@ def revise_shots(book, changes):
         container = re.fullmatch(r'(?:scene|end)([0-9]+)', key)
         if frames and container:
             frames.pop('scene'+container[1], None)
-        match = re.fullmatch(r'(detail|rebuild)([0-9]+)', key)
+        match = SHOT.fullmatch(key)
         if not match or key in blocks:
             continue
         kind, n = match.groups()
         scene, detail, end = 'scene'+n, 'detail'+n, 'end'+n
         if frames is None:
             # Legacy seeds have no safe cut point. Never infer one from HTML.
-            if all(part in blocks for part in (scene, end, 'player', 'footer', 'timeline')):
+            if LEGACY_SEED.issubset(blocks):
                 raise ValueError(key+' 缺少镜头边界记录，请用现有块名修改，不自动追加')
             continue
         if kind != 'rebuild' or detail not in blocks:
@@ -71,7 +95,11 @@ def revise_shots(book, changes):
             raise ValueError(key+' 需要包含背景的完整图形')
         blocks[scene] = dict(id=scene, source=blocks[scene]['source'][:frames.pop(scene)])
         rename[detail] = key
-    return OrderedDict((rename.get(k,k),v) for k,v in blocks.items())
+    # Check both the original span and the proposed order: the request must
+    # neither move a hand-written overlay away silently nor introduce one.
+    if rename:
+        check_shots(book, blocks, rename)
+    return OrderedDict((rename.get(k,k),v) for k,v in blocks.items()), rename.values()
 
 
 def assemble(project, args, *, inherited=None, rough_frames=None):
@@ -92,7 +120,7 @@ def assemble(project, args, *, inherited=None, rough_frames=None):
         if not ID.fullmatch(name) or name in changes:
             raise ValueError('块名须唯一，字母开头，允许数字、短横线和下划线')
         changes[name] = block
-    blocks = revise_shots(book, changes) if previous else OrderedDict()
+    blocks, promoted = revise_shots(book, changes) if previous else (OrderedDict(), ())
     if rough_frames is not None and not previous:
         # Only the local seed builder supplies offsets, never the tool request.
         book['roughFrames'] = rough_frames
@@ -100,17 +128,7 @@ def assemble(project, args, *, inherited=None, rough_frames=None):
     order = args.get('order', list(blocks))
     if not 1 <= len(order) <= 256 or len(order) != len(set(order)) or set(order) != set(blocks):
         raise ValueError('order 必须按顺序包含全部块名各一次；停用某块时将其 source 置空')
-    if 'roughFrames' in book and 'order' in args:
-        pos = {key:i for i,key in enumerate(order)}
-        last = pos['player']
-        for key in order:
-            slot = re.fullmatch(r'(?:detail|rebuild)([0-9]+)',key)
-            if not slot:
-                continue
-            end = pos['end'+slot[1]]
-            if not last < pos['scene'+slot[1]] < pos[key] < end < pos['footer']:
-                raise ValueError(key+' 必须留在对应镜头内，不调整顺序时请省略 order')
-            last = end
+    check_shots(book, order, promoted)
     book['blocks'] = {name: blocks[name] for name in order}
     content = bytearray()
     for block in book['blocks'].values():
@@ -157,6 +175,7 @@ def pending(project, *, verify=False):
         return True
     if not verify:
         return False
+    check_shots(book, book['blocks'])
     pins = book.get('figureHashes')
     content = read(project/'hyperframes/index.html')
     if not pins:
