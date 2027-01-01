@@ -407,16 +407,24 @@ def pending_motion(item):
 
 
 def recover_motion(p,report):
-    from film_artifacts import read
+    from film_artifacts import encode, read
     folder=p/'artifacts/rough'
     pending=folder/(pending_motion(report)+'.json')
     path=folder/(report['name']+'.json')
-    raw=read(pending)
-    if not raw or read(path) is not None:return
+    try:
+        raw=read(pending)
+        if raw is None:return
+        from film_refine import fingerprint, motion_binding
+        motion=json.loads(raw)
+        binding=motion.pop('archiveBinding',None) if isinstance(motion,dict) else None
+        require(binding and binding==motion_binding(report,motion),'暂存编排校验失败')
+    except (OSError,ValueError,RecursionError):
+        report['source_issue']='暂存编排已损坏或与本次归档不匹配，未恢复编辑源。请核对原版暂存文件。'
+        return
+    if read(path) is not None:return
     from film_draft import approved
-    from film_refine import fingerprint
-    if json.loads(raw)['approvalKey']!=fingerprint(*approved(p)):return
-    output(path,raw)
+    if motion.get('approvalKey')!=fingerprint(*approved(p)):return
+    output(path,encode(motion))
     report.update(source=rel(path),fromRough=report['name'])
 
 
@@ -442,7 +450,7 @@ def draft(args,p):
     except ArchivedReviewError as exc:
         if exc.item['rough']:
             try:
-                save_motion(p,pending_motion(exc.item),sections,scenes,args,figures)
+                save_motion(p,pending_motion(exc.item),sections,scenes,args,figures,archive=exc.item)
             except (OSError,ValueError,KeyError) as err:
                 raise ValueError(f'{exc}；另未能暂存初稿编排：{err}') from err
         raise

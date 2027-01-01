@@ -204,6 +204,12 @@ class Archive(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'openmontage_review.*rough-v1.mp4.*late decode'):
                 worker.main('draft', args)
             self.assertFalse(source.exists())
+            # Same approvals, different motion and archive. Simulate a partial restore.
+            other = packet(b'v')
+            submit.return_value = dict(self.push(other, kind='rough'), rough=True,
+                                       sha256=hashlib.sha256(other).hexdigest())
+            with self.assertRaisesRegex(ValueError, 'rough-v2.mp4.*late decode'):
+                worker.main('draft', dict(args, shots=[dict(id='a', layers=[])]))
             inspect.side_effect = None
             for ok, hash_, changed in [(False,sha,False),(True,'0'*64,False),(True,sha,True)]:
                 scenes[0]['id'] = 'changed' if changed else 'a'
@@ -211,15 +217,33 @@ class Archive(unittest.TestCase):
                 self.assertNotIn('fromRough', worker.main('review', review))
                 self.assertFalse(source.exists())
             scenes[0]['id'] = 'a'
+            held = source.parent/(worker.pending_motion(item)+'.json')
+            second = source.parent/(worker.pending_motion(submit.return_value)+'.json')
+            original = held.read_bytes()
+            altered = json.dumps(dict(json.loads(original), shots=[])).encode()
+            for data in (second.read_bytes(), altered, b'{', b''):
+                held.write_bytes(data)
+                result = worker.main('review', review)
+                self.assertNotIn('source', result)
+                self.assertNotIn('fromRough', result)
+                self.assertIn('暂存', result['source_issue'])
+                self.assertFalse(source.exists())
+                self.assertEqual(held.read_bytes(), data)
+            held.write_bytes(original)
             result = worker.main('review', review)
             self.assertTrue(result['rough'])
             self.assertEqual(result['fromRough'], item['name'])
             self.assertEqual(worker.ROOT/result['source'], source)
             saved = json.loads(source.read_bytes())
+            self.assertNotIn('archiveBinding', saved)
             self.assertEqual(saved['shots'], args['shots'])
             self.assertEqual(saved['approvalKey'], fingerprint(sections,scenes))
-            submit.assert_called_once()
-            produce.assert_called_once()
+            existing = source.read_bytes()
+            held.write_bytes(second.read_bytes())
+            self.assertNotIn('fromRough', worker.main('review', review))
+            self.assertEqual(source.read_bytes(), existing)
+            self.assertEqual(submit.call_count, 2)
+            self.assertEqual(produce.call_count, 2)
 
     def test_socket_commit_is_independent_of_editable_source(self):
         server = archive.serve(self.root)
