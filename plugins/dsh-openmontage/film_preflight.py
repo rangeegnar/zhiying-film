@@ -8,6 +8,17 @@ from urllib.parse import unquote, urlsplit
 from film_artifacts import checked, digest, read
 
 
+def sound_enabled(tag, attrs):
+    # HyperFrames uses an exact string match. An AAC stream alone does
+    # not make a muted or explicitly silent video part of the mix.
+    return ('muted' not in attrs and
+            (tag != 'video' or attrs.get('data-has-audio','true') == 'true') and
+            not re.fullmatch(r'0+(?:\.0*)?', attrs.get('data-volume') or ''))
+
+
+VIDEO_MIX = '视频原声会与配音重复播放。请保留原声，或先给该视频加 muted 或 data-has-audio="false"'
+
+
 class Inputs(HTMLParser):
     def __init__(self, html):
         super().__init__()
@@ -38,6 +49,19 @@ class Inputs(HTMLParser):
         if tag in ('audio','video'):
             self.player = None
 
+    def check_voice_slot(self, src, probe):
+        if any(tag == 'audio' for tag,_,_ in self.players):
+            raise ValueError('已有音轨，请勿重复加入配音。请保留现有音轨或先明确移除它')
+        checked_videos = set()
+        for line, value, player in self.refs:
+            if not player or player[0] != 'video' or not sound_enabled(*player[:2]):
+                continue
+            path = checked(src/relative(value))
+            if path.is_file() and path not in checked_videos:
+                if any(s['codec_type']=='audio' for s in probe(path)['streams']):
+                    raise ValueError(f'第{line}行 {path.name}：'+VIDEO_MIX)
+                checked_videos.add(path)
+
 
 def relative(value):
     """Only resolve literal local URLs; never open an absolute or parent path."""
@@ -64,6 +88,8 @@ def inputs(src, args, probe, file_digest):
     takes = args.get('voiceHashes')
     streams, issues = {}, []
     audible = False
+    managed_voice = False
+    video_sound = None
     for line, value, player in doc.refs:
         if value and value.lstrip().lower().startswith(('#','data:')):
             continue  # inline data and SVG fragments are not filesystem references
@@ -86,13 +112,19 @@ def inputs(src, args, probe, file_digest):
                     streams[name] = {s['codec_type'] for s in probe(path)['streams']}
                 if tag not in streams[name]:
                     raise ValueError('文件没有对应的音频流' if tag == 'audio' else '文件没有视频流')
-                if ('audio' in streams[name] and 'muted' not in attrs
-                        and not re.fullmatch(r'0+(?:\.0*)?', attrs.get('data-volume') or '')):
+                if 'audio' in streams[name] and sound_enabled(tag,attrs):
                     audible = True
+                    if tag == 'video':
+                        video_sound = f'第{line}行 {name}：'
+                    elif takes and path.name in takes:
+                        managed_voice = True
         except (OSError, ValueError) as exc:
             issues.append(f'第{line}行 {(value or "空 src")[:92]}：{str(exc)[:90]}')
             if len(issues) >= 5:
                 break
+    # A later batch or a replacement video can introduce sound after staging.
+    if managed_voice and video_sound:
+        issues.append(video_sound+VIDEO_MIX)
     if args.get('needsAudio',True) and not audible:
         issues.append('本次需要配音，未检测到可用音轨。可用 openmontage_assemble 的 voiceBlock 接入本轮配音，或显式接入有声素材')
     if issues:

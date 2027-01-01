@@ -173,12 +173,12 @@ def assemble(project, args, *, inherited=None, rough_frames=None, audio_hashes=N
     if 'voiceBlock' in args:
         from film_preflight import Inputs
         from film_refine import voice_block
+        from workflow import probe
         slot = args['voiceBlock']
         if not isinstance(slot,str) or changes.get(slot) != dict(id=slot,source=''):
             raise ValueError('voiceBlock 须指定本批次空块的 id，放在合成容器内')
         doc = Inputs(expanded(book['blocks']).decode())
-        if any(tag == 'audio' for tag,_,_ in doc.players):
-            raise ValueError('已有音轨，请勿重复加入配音。请保留现有音轨或先明确移除它')
+        doc.check_voice_slot(index.parent,probe)
         source,pins = voice_block(project,args)
         book['blocks'][slot] = dict(id=slot,source=source)
         book['audioHashes'] = pins

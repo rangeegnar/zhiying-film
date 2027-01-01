@@ -87,6 +87,57 @@ class Delivery(unittest.TestCase):
         self.index.write_text(OPEN+'\n<img src="../picture.png">\n<audio src="missing.mp3"></audio>'+END)
         self.blocked('2.*picture.png.*3.*missing.mp3')
 
+    def test_video_uses_the_declared_audio_flag_and_the_actual_stream(self):
+        (self.src/'cut.mp4').write_bytes(b'video')
+        self.probe.return_value = {'streams':[{'codec_type':'video'},{'codec_type':'audio'}]}
+        for flag in ('data-has-audio="false"', 'data-has-audio="TRUE"', 'data-has-audio',
+                     'muted data-has-audio="true"'):
+            self.index.write_text(OPEN+f'<video data-start="0" {flag} src="cut.mp4"></video>'+END)
+            self.blocked('配音|音轨')
+        self.preview(False)
+        self.index.write_text(OPEN+'<video data-start="0" data-has-audio="true" src="cut.mp4"></video>'+END)
+        self.preview()
+
+    def test_voice_block_never_doubles_enabled_video_sound(self):
+        (self.src/'cut.mp4').write_bytes(b'video')
+        streams = [{'codec_type':'video'},{'codec_type':'audio'}]
+        self.probe.return_value = {'streams':streams}
+        def add(flag):
+            doc = OPEN+f'<video data-start="0" {flag} src="cut.mp4"></video>'
+            return assemble(self.p,dict(voiceBlock='voice',blocks=[
+                dict(id='video',source=doc),dict(id='voice',source=''),dict(id='end',source=END)]))
+        with patch('film_refine.voice_block',return_value=('<audio src="own.mp3"></audio>',{})) as voice:
+            for flag in ('', 'data-has-audio="true"'):
+                with self.assertRaisesRegex(ValueError,'原声|重复'):
+                    add(flag)
+                self.assertFalse(self.index.exists())
+                voice.assert_not_called()
+            streams.pop()
+            self.assertTrue(add('')['published'])
+            voice.assert_called_once()
+
+    def test_later_video_sound_cannot_double_managed_voice_but_custom_mix_is_explicit(self):
+        name = 'cloud-'+'f'*28+'.mp3'
+        for file in ('cut.mp4',name,'own.mp3'):
+            (self.src/file).write_bytes(b'media')
+        self.probe.return_value = {'streams':[{'codec_type':'video'},{'codec_type':'audio'}]}
+        args = dict(times=[1],needsAudio=True,voiceHashes={name:digest(b'media')})
+        def mix(flag, track):
+            self.index.write_text(OPEN+f'<video data-start="0" {flag} src="cut.mp4"></video>'
+                                  f'<audio data-start="0" src="{track}"></audio>'+END)
+        for flag in ('muted', 'data-has-audio="false"'):
+            mix(flag,name)
+            self.w.preview(args,self.p)
+        mix('',name)
+        self.run.reset_mock()
+        with self.assertRaisesRegex(ValueError,'视频原声'):
+            self.w.preview(args,self.p)
+        with self.assertRaisesRegex(ValueError,'视频原声'):
+            self.w.render(args,self.p,self.p/'renders/cut.mp4')
+        self.run.assert_not_called()
+        mix('', 'own.mp3')
+        self.w.preview(args,self.p)
+
     def test_recheck_valid_replacement_and_never_refresh_on_failed_preview(self):
         track = self.src/'my take.mp3'
         track.write_bytes(b'take 1')
