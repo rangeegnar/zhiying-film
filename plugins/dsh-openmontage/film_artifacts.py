@@ -159,6 +159,39 @@ def edit(doc, schema, changes, *, draft=False):
         assign(doc, path, value)
 
 
+def film_proposal(project, name):
+    # The marker narrows writable fields. It never confers approval.
+    return (name in ('decision_log', 'proposal_packet') and project is not None
+            and checked(project/'.film-session').is_file())
+
+
+def proposal_issues(project, name, doc):
+    """Catch Film-only review failures before a native checkpoint can copy them."""
+    if not film_proposal(project, name):
+        return []
+    issues = []
+    def flag(path, message):
+        issues.append(dict(path=path, rule='film', message=message))
+
+    if name == 'decision_log':
+        for i, row in enumerate(doc['decisions']):
+            if row['category'] == 'approval_policy':
+                flag(f'/decisions/{i}/category', 'approval_policy 由 Film 登记，只提交创作决策。')
+            if row['decision_id'].startswith('film-mode-'):
+                flag(f'/decisions/{i}/decision_id', 'film-mode- 是本次授权保留的编号前缀。')
+            if len(issues) >= 32:
+                break
+    else:
+        # Decided proposals are immutable and already rejected by save/checkpoint.
+        if doc['approval']['status'] == 'pending' and len(doc['approval']) != 1:
+            flag('/approval', '仅提交 {"status":"pending"}，不代填审批意见或预算。')
+        if not doc['production_plan'].get('render_runtime'):
+            flag('/production_plan/render_runtime', '请填写实际选用的渲染引擎。')
+        if doc['cost_estimate']['budget_verdict'] == 'over_budget':
+            flag('/cost_estimate', '方案超出预算，应重新规划并核算，不能只改结论；无法满足时停止并说明。')
+    return issues[:32]
+
+
 def save(project, args, patch=False):
     from schemas.artifacts import ARTIFACT_NAMES, load_schema, validate_artifact
     name = args.get('artifact')
@@ -193,6 +226,15 @@ def save(project, args, patch=False):
         if json.loads(published).get('approval', {}).get('status') != 'pending':
             raise ValueError('已有审批记录，须先走原生修订流程')
     issues, _ = problems(schema, doc)
+    # Check the fully edited document, including parent/array replacements.
+    # Keep it repairable via revision + patch, never publish a partial fix.
+    if issues and name == 'decision_log' and film_proposal(project, name):
+        # A repair suggestion must not reintroduce the host-only category.
+        for issue in issues:
+            if issue['path'] == '/decisions/*/category' and 'allowed' in issue:
+                issue['allowed'] = [k for k in issue['allowed'] if k != 'approval_policy']
+    if not issues:
+        issues = proposal_issues(project, name, doc)
     if issues:
         data = encode(dict(base=base, data=doc))
         write(draft, data)

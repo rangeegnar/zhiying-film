@@ -448,7 +448,7 @@ def main(op,args):
             if not args.get('artifact') and args.get('guide'):
                 return stagekit.next_packet(ROOT,p,stagekit.manifest_for(p),args.get('stage'))
             return stagekit.stage_info(ROOT, stagekit.manifest_for(p), args.get('stage'),
-                                       args.get('artifact'), args.get('guide') is True)
+                                       args.get('artifact'), args.get('guide') is True, project=p)
         if op=='voice':return voice(args,p)
         if op=='draft':return draft(args,p)
         if op=='preview':return preview(args,p)
