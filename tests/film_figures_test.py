@@ -65,6 +65,22 @@ class References(unittest.TestCase):
         self.assertNotIn('Table 1',refs)
         self.assertEqual(refs['1']['id'],'1')
 
+    def test_chinese_measurements_do_not_introduce_table_references(self):
+        refs = figures.numbered([dict(id='a',page=1,caption='图1：趋势'),
+                                 dict(id='b',page=2,caption='表1：总量')])
+        plain = '每个点代表1个样本，图表 1 只作示意。'
+        mixed = '按图1讲解。每格代表 1 万人。'
+        explicit = ('参见表1','见表 1','See Table 1.')
+        for page,text in enumerate((plain,mixed,*explicit),3):
+            figures.note_mentions(refs,text,page)
+        self.assertEqual(refs['1']['mentions'],[4])
+        self.assertEqual(refs['Table 1']['mentions'],[5,6,7])
+        self.assertEqual(figures.scene_sources([dict(description=plain)],refs),[])
+        rows = figures.scene_sources([dict(description=mixed),dict(overlay_notes=explicit[0]),
+                                      dict(information_role='参见表1(a)，图表1，表 10')],refs)
+        self.assertEqual(rows,[dict(source='Figure 1',page=1,figure='a',shots=[1]),
+                               dict(source='Table 1',page=2,figure='b',shots=[2])])
+
     def test_scene_candidates_are_explicit_grouped_and_do_not_echo_project_text(self):
         chart, grid = ('f1-'+'1'*16+suffix for suffix in ('-01','-02'))
         refs = figures.numbered([dict(id=chart,page=3,caption='Fig. 1: PRIVATE'),

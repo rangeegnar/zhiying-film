@@ -12,8 +12,9 @@ ID = re.compile(r'(f1-[0-9a-f]{16})-[0-9]{2}')
 FILENAME = re.compile(rb'(?<![\w.-])(' + ID.pattern.encode() + rb')\.png(?![\w.-])')
 CAPTION = re.compile(r'^(?:fig(?:ure)?\.?|table|图|表)\s*(?:[A-Z][.-]?)?[0-9一二三四五六七八九十]+', re.I)
 # Narrower than crop detection: never turn a prefix of 10, 1.2, S1 or 1(a) into 1.
+# 代表 is a verb and 图表 does not distinguish a figure from a table.
 NUMBER = re.compile(
-    r'((?<![a-z0-9_])(?:fig(?:ure)?\.?|table)|图|表)[ \t\u00a0]*'
+    r'((?<![a-z0-9_])(?:fig(?:ure)?\.?|table)|图|(?<![代图])表)[ \t\u00a0]*'
     r'((?:[a-z][.-]?)?[0-9]{1,4}(?:[.-][0-9]{1,4})?|[一二三四五六七八九十]{1,4})'
     r'(?![a-z0-9_一二三四五六七八九十]|[.–—-][0-9]|[ \t]*[(（][a-z0-9][)）])', re.I | re.ASCII)
 
