@@ -113,6 +113,28 @@ class NativeDesktop(unittest.TestCase):
                 native_render.request(cmd,folder,8)
             run.assert_called_once()
 
+    def test_validation_bridge_keeps_both_streams_without_leaking_stage(self):
+        folder=self.state/'composition'
+        folder.mkdir()
+        (folder/'index.html').write_bytes(b'<html></html>')
+        server=film_archive.serve_native(self.state,self.token)
+        port=self.track(server)
+        server.renderer=native_render.Renderer({k:self.state/k for k in
+            ['node','hyperframes','ffmpeg','ffprobe','chrome']})
+        def fail(command, **kw):
+            self.assertEqual(command[2:],['validate','.'])
+            out=f"first finding {kw['cwd']}\n"+'🔎'*2300+'\nlast finding'
+            return SimpleNamespace(returncode=1, stdout=out.encode(),stderr=b'x'*2000+b'runtime failure')
+        with patch.dict(os.environ,FILM_ARCHIVE_PORT=str(port),FILM_ARCHIVE_SECRET=self.token), \
+                patch.object(native_render.subprocess,'run',side_effect=fail), \
+                self.assertRaises(ValueError) as exc:
+            native_render.request(['hyperframes','validate','.'],folder,8)
+        message=str(exc.exception)
+        self.assertLessEqual(len(message),1000)
+        self.assertNotIn('film-browser-',message)
+        for part in ('validate','first finding','[stage]','last finding','runtime failure'):
+            self.assertIn(part,message)
+
     def test_native_profile_survives_plugin_restage(self):
         base = self.state/'runtime with spaces'
         opts = SimpleNamespace(without_theme=False, without_intro=False)

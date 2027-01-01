@@ -50,8 +50,9 @@ def rel(path):
 
 def run(cmd, seconds=40, cwd=ROOT):
     # Launch the JS entry directly; never give filenames to cmd.exe or a shell.
+    action=cmd[1] if len(cmd)>1 and cmd[0]==BIN/'hyperframes' else None
     if cmd[0]==BIN/'hyperframes' and os.environ.get('FILM_HYPERFRAMES'):
-        if os.environ.get('FILM_NATIVE') and cmd[1] in ('validate','snapshot','render'):
+        if os.environ.get('FILM_NATIVE') and action in ('validate','snapshot','render'):
             from native_render import request
             return request(cmd,cwd,seconds)
         cmd=[os.environ['FILM_NODE'],os.environ['FILM_HYPERFRAMES'],*cmd[1:]]
@@ -60,6 +61,14 @@ def run(cmd, seconds=40, cwd=ROOT):
     p=subprocess.run([str(k) for k in cmd],cwd=cwd,capture_output=True,stdin=subprocess.DEVNULL,
         text=True,errors='replace',timeout=seconds,env={k:v for k,v in os.environ.items() if not re.search('KEY|TOKEN|SECRET|AUTH|PASSWORD',k,re.I)})
     if p.returncode:
+        if action in ('lint','validate'):
+            # The CLI puts findings first on stdout, but may also emit a
+            # deprecation notice or the actual runtime failure on stderr.
+            out,err=p.stdout.strip(),p.stderr.strip()
+            if len(out)>630 and len(out)+len(err)>=950:
+                out=out[:420]+'\n…\n'+out[-207:]
+            detail=(out+'\n'+err[-(949-len(out)):]).strip()
+            raise ValueError('HyperFrames '+action+' failed: '+(detail or 'exit '+str(p.returncode)))
         raise ValueError(Path(cmd[0]).name+' failed: '+(p.stderr or p.stdout)[-950:])
     return p.stdout,p.stderr
 
