@@ -6,11 +6,12 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'host'))
@@ -134,6 +135,38 @@ class NativeDesktop(unittest.TestCase):
         self.assertNotIn('film-browser-',message)
         for part in ('validate','first finding','[stage]','last finding','runtime failure'):
             self.assertIn(part,message)
+
+    def test_posix_render_timeout_never_accepts_late_success(self):
+        cmd = ['fixture', 'render']
+        expired = subprocess.TimeoutExpired(cmd, 600)
+        for second in [(b'done', b''), subprocess.TimeoutExpired(cmd, 1.5)]:
+            with self.subTest(cooperative=isinstance(second,tuple)), \
+                    patch.object(subprocess, 'Popen') as start:
+                child = start.return_value.__enter__.return_value
+                child.communicate.side_effect = [expired,second]
+                child.returncode = 0
+                with self.assertRaises(subprocess.TimeoutExpired) as failure:
+                    native_render.run_posix_render(cmd, timeout=600)
+                self.assertIs(failure.exception, expired)
+                self.assertEqual(child.mock_calls, [
+                    call.communicate(timeout=600), call.terminate(), call.communicate(timeout=1.5),
+                    *([] if isinstance(second,tuple) else [call.kill()])])
+                start.assert_called_once_with(cmd)
+
+    def test_native_render_timeout_sends_only_failure(self):
+        from io import BytesIO
+        files={k:self.state/k for k in ['node','hyperframes','ffmpeg','ffprobe','chrome']}
+        line=native_render.line
+        reader=BytesIO(line({'action':'render'})+line(['index.html',1])+b'x'+line(None))
+        writer=BytesIO()
+        expired=subprocess.TimeoutExpired('fixture',600)
+        with patch.object(native_render,'run_posix_render',side_effect=expired) as graceful, \
+                patch.object(subprocess,'run',side_effect=expired) as regular:
+            native_render.Renderer(files)(reader,writer)
+        used,other=(graceful,regular) if os.name=='posix' else (regular,graceful)
+        self.assertEqual(used.call_args.kwargs['timeout'],600)
+        other.assert_not_called()
+        self.assertEqual(writer.getvalue(),line({'error':'HyperFrames timed out'}))
 
     def test_native_profile_survives_plugin_restage(self):
         base = self.state/'runtime with spaces'

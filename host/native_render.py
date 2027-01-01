@@ -81,6 +81,26 @@ def options(action, times):
     raise ValueError('invalid render action')
 
 
+def run_posix_render(cmd, *, timeout, **options):
+    """Let HyperFrames cancel its work and release its slot on a deadline."""
+    with subprocess.Popen(cmd, **options) as child:
+        try:
+            stdout,stderr=child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # subprocess.run goes straight to SIGKILL. Give only our CLI a
+            # bounded chance to run its abort hooks, draining both pipes.
+            try:
+                child.terminate()
+                child.communicate(timeout=1.5)
+            except (subprocess.TimeoutExpired, OSError):
+                child.kill()
+            raise  # even a clean exit after cancellation is still a timeout
+        except BaseException:
+            child.kill()
+            raise
+    return subprocess.CompletedProcess(cmd,child.returncode,stdout,stderr)
+
+
 class Renderer:
     def __init__(self, files):
         self.files=files
@@ -126,10 +146,11 @@ class Renderer:
                        HYPERFRAMES_NO_AUTO_INSTALL='1',HYPERFRAMES_NO_OPTIONAL_INSTALL='1',
                        HYPERFRAMES_NO_CAPTURE_DOTENV='1',HYPERFRAMES_NO_ORPHAN_CLEANUP='1',
                        HYPERFRAMES_NO_WARM_CHECK='1',npm_config_offline='true',DO_NOT_TRACK='1')
+            launch=run_posix_render if action=='render' and os.name=='posix' else subprocess.run
             try:
-                proc=subprocess.run([files['node'],files['hyperframes'],*args],cwd=src,
+                proc=launch([files['node'],files['hyperframes'],*args],cwd=src,
                     env={k:str(v) for k,v in env.items()},stdin=subprocess.DEVNULL,
-                    capture_output=True,timeout=600 if action=='render' else 85,
+                    stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=600 if action=='render' else 85,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
             except subprocess.TimeoutExpired:
                 writer.write(line({'error':'HyperFrames timed out'}))
