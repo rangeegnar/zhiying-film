@@ -23,10 +23,7 @@ mkdir "$target"
 mkdir -p "$app" "$(dirname "$launch")"
 if [[ $(uname -s) == Darwin ]]; then
   /usr/bin/ditto -x -k film.zip "$app"
-  cat > "$launch" <<'SH'
-#!/bin/bash
-exec /bin/bash "$(dirname "$0")/../Resources/film/start.sh" "$@"
-SH
+  relative='../Resources/film'
   cat > "$target/Contents/Info.plist" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -38,11 +35,9 @@ SH
 XML
 else
   unzip -q film.zip -d "$app"
-  cat > "$launch" <<'SH'
-#!/bin/bash
-exec /bin/bash "$(dirname "$0")/film/start.sh" --native "$@"
-SH
+  relative='film'
 fi
+printf '#!/bin/bash\nexec /bin/bash "$(dirname "$0")/%s/start.sh" --native "$@"\n' "$relative" > "$launch"
 chmod 755 "$launch"
 echo "Installed at $target; retry with $launch --setup if interrupted."
 "$launch" --setup

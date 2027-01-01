@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -144,10 +145,57 @@ class Installer(unittest.TestCase):
         if sys.platform == 'win32':
             subprocess.run(['cmd', '/d', '/c', 'start.cmd', '--help'], cwd=ROOT, check=True)
             return
-        for name in ('start.sh', 'tools/bootstrap/linux.sh', 'tools/bootstrap/macos.sh', 'tools/runtime.sh'):
+        for name in ('start.sh', 'tools/bootstrap/linux.sh', 'tools/bootstrap/macos.sh', 'tools/runtime.sh',
+                     'tools/native/posix.sh', 'tools/native/Install.command'):
             subprocess.run(['bash', '-n', ROOT / name], check=True)
         subprocess.run(['bash', ROOT / 'start.sh', '--help'], check=True)
         self.assertEqual(subprocess.call(['bash', ROOT / 'start.sh', '--invalid']), 2)
+
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX launcher contract')
+    def test_posix_mode_selection_before_any_install(self):
+        # Fake only uname and the final launchers. The actual dispatcher runs
+        # in a path with spaces, with neither a display nor the real HOME.
+        script = self.root/'start.sh'
+        script.write_bytes((ROOT/'start.sh').read_bytes())
+        uname = self.root/'uname'
+        uname.write_text('#!/bin/bash\nif [[ $1 == -s ]]; then echo "$OS"; else echo "$CPU"; fi\n')
+        uname.chmod(0o755)
+        for name in ('native/posix', 'bootstrap/linux', 'bootstrap/macos'):
+            end = self.root/'tools'/(name+'.sh')
+            end.parent.mkdir(parents=True, exist_ok=True)
+            end.write_text('echo "$0 $*"\n')
+
+        def run(*args, osname='Linux', cpu='x86_64', status=0):
+            env = dict(HOME=str(self.root), PATH=str(self.root)+os.pathsep+os.environ['PATH'], OS=osname, CPU=cpu)
+            result = subprocess.run(['bash', script, *args], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, status, result.stderr)
+            return result.stdout.strip()
+
+        native = 'tools/native/posix.sh linux-x64 --setup'
+        old = 'tools/bootstrap/linux.sh linux-x64 --setup'
+        self.assertEqual(run('--setup'), native)
+        self.assertEqual(run('--bubblewrap','--setup'), old)
+        run(status=1)  # No graphical session: fail before large downloads.
+        run('--docker','--setup', status=2)
+        run('--native','--unexpected', status=2)
+        self.assertEqual(run('--setup',osname='Darwin',cpu='arm64'), 'tools/native/posix.sh darwin-arm64 --setup')
+        self.assertEqual(run('--docker','--doctor',osname='Darwin'), 'tools/bootstrap/macos.sh darwin-x64 --doctor')
+        for marker in ('film-library.txt','build/.clone.json','host/archives.json','.local/share/zhiying-film/user'):
+            with self.subTest(marker=marker):
+                path = self.root/marker
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if marker.endswith('user'):
+                    path.mkdir()
+                else:
+                    path.touch()
+                try:
+                    self.assertEqual(run('--setup'), old)
+                    self.assertEqual(run('--native','--setup'), native)
+                finally:
+                    if path.is_dir():
+                        path.rmdir()
+                    else:
+                        path.unlink()
 
 
 if __name__ == '__main__':

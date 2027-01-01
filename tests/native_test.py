@@ -146,7 +146,10 @@ class NativeDesktop(unittest.TestCase):
             for url, digest in files.values():
                 self.assertTrue(url.startswith('https://'))
                 self.assertRegex(digest, r'^[a-f0-9]{64}$')
-            if target != 'win32-x64':
+            if target == 'win32-x64':
+                cmd = (ROOT/'start.cmd').read_text(encoding='utf8')
+                self.assertIn('py-' + files['python.tgz'][1][:16] + r'\python\python.exe', cmd)
+            else:
                 self.assertRegex(shell, target + r'\)[^;\n]+; sha=' + files['python.tgz'][1])
 
 

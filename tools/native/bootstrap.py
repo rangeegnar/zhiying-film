@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -49,7 +50,39 @@ def unzip_browser(archive, dest):
     return browser
 
 
-def payload(target):
+def desktop_executable(target, doctor):
+    folder = DESKTOP / target
+    if not MAC:
+        desktop(DESKTOP, PINS, target, doctor)
+        return folder / ('electron.exe' if WIN else 'electron')
+
+    # Same installation marker as the macOS fallback. Do not read the whole
+    # downloaded ZIP on every launch. --doctor still verifies its SHA-256.
+    binary = 'Electron.app/Contents/MacOS/Electron'
+    stamp = folder / '.sha256'
+    expected = PINS['desktop'][target]
+    if folder.is_symlink() or stamp.is_symlink():
+        raise ValueError('Invalid Electron directory')
+    if stamp.is_file() and stamp.read_text().strip() != expected:
+        raise ValueError('Electron version mismatch; move the old directory aside')
+    if doctor or not stamp.is_file():
+        desktop(DESKTOP, PINS, target, doctor)
+    if not folder.exists() and not doctor:
+        package = DESKTOP / f"electron-v{PINS['electron']}-{target}.zip"
+        with tempfile.TemporaryDirectory(dir=DESKTOP) as tmp:
+            stage = Path(tmp) / 'desktop'
+            run('/usr/bin/ditto', '-x', '-k', package, stage)
+            if not (stage / binary).is_file():
+                raise RuntimeError('Incomplete Electron archive')
+            (stage / '.sha256').write_text(expected + '\n')
+            stage.rename(folder)
+    # Older native installs have no marker. Preserve their full archive check.
+    if not (folder / binary).is_file():
+        raise RuntimeError('Missing Electron')
+    return folder / binary
+
+
+def installation_files(target):
     shared = {k: PINS['downloads'][k] for k in ('source.tar.gz', 'npm.tgz')}
     own = {k: v for k, v in TARGETS[target].items() if k != 'python.tgz'}
     def get(item):
@@ -57,11 +90,12 @@ def payload(target):
         file = (target+'-' if name in own else '') + name
         return name, fetch(CACHE/'downloads'/file, *pin)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        return dict(pool.map(get, (shared | own).items()))
+        shell = pool.submit(desktop_executable, target, False)
+        files = dict(pool.map(get, (shared | own).items()))
+        return shell.result(), files
 
 
-def build(target, dest):
-    files = payload(target)
+def build(target, dest, files):
     tools = dest/'bin'
     tools.mkdir(exist_ok=True)
     ext = '.exe' if WIN else ''
@@ -96,27 +130,33 @@ def build(target, dest):
     env.update(PATH=os.pathsep.join([str(tools), *system]), HOME=str(home), USERPROFILE=str(home),
                APPDATA=str(home), LOCALAPPDATA=str(home), npm_config_cache=str(CACHE/'npm'),
                npm_config_update_notifier='false', PIP_CONFIG_FILE=os.devnull)
-    print('Installing pinned Python wheels...')
-    run(sys.executable, '-I', '-m', 'venv', dest/'env', env=env)
     py = dest / ('env/Scripts/python.exe' if WIN else 'env/bin/python')
-    pip = [py, '-I', '-m', 'pip', '--disable-pip-version-check', '--isolated']
-    requirements=(COMMON if target=='linux-x64' else HERE)/'requirements.txt'
-    run(*pip, 'install', '--cache-dir', CACHE/'pip', '--only-binary=:all:', '--no-compile',
-        '--require-hashes', '--find-links', CACHE/'wheels', '-q', '-r', requirements, env=env)
-    run(*pip, 'check', env=env)
-    print('Installing DSH, HyperFrames and Remotion...')
     npm = dest/'npm/package/bin/npm-cli.js'
-    def install(pair):
-        lock, path = pair
+
+    def install_python():
+        run(sys.executable, '-I', '-m', 'venv', dest/'env', env=env)
+        pip = [py, '-I', '-m', 'pip', '--disable-pip-version-check', '--isolated']
+        requirements = (COMMON if target == 'linux-x64' else HERE) / 'requirements.txt'
+        run(*pip, 'install', '--cache-dir', CACHE/'pip', '--only-binary=:all:', '--no-compile',
+            '--require-hashes', '--find-links', CACHE/'wheels', '-q', '-r', requirements, env=env)
+        run(*pip, 'check', env=env)
+
+    def install_node(lock, path):
         if lock:
             path.mkdir(exist_ok=True)
             for f in ('package.json','package-lock.json'):
                 shutil.copyfile(COMMON/lock/f, path/f)
         run(node, npm, 'ci', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund',
             '--registry=https://registry.npmjs.org', cwd=path, env=env)
+    print('Installing pinned Python wheels, DSH, HyperFrames and Remotion...')
+    # Independent destinations. Keep the existing limit of three installers.
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        list(pool.map(install, [('deps',dest/'dsh'), ('hyper',dest/'hyper'),
-                                (None,dest/'montage/remotion-composer')]))
+        jobs = [pool.submit(install_python),
+                pool.submit(install_node, 'deps', dest/'dsh'),
+                pool.submit(install_node, 'hyper', dest/'hyper'),
+                pool.submit(install_node, None, dest/'montage/remotion-composer')]
+        for job in jobs:
+            job.result()
     hf = dest/'hyper/node_modules/hyperframes'
     cli = json.loads((hf/'package.json').read_bytes())['bin']
     cli = hf/(cli['hyperframes'] if isinstance(cli,dict) else cli)
@@ -154,24 +194,26 @@ def fixture_files(folder):
                      '<w:body><w:p><w:r><w:t>Film QA</w:t></w:r></w:p></w:body></w:document>')
 
 
+def publish_marker(path, data):
+    # An interrupted write must not leave a half-readable ready.json on retry.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+    Path(tmp.name).replace(path)
+
+
 def provision(target, doctor):
-    desktop(DESKTOP, PINS, target, doctor)
-    if not MAC:
-        exe = DESKTOP/target/('electron.exe' if WIN else 'electron')
-    else:
-        folder = DESKTOP/target
-        exe = folder/'Electron.app/Contents/MacOS/Electron'
-        if not exe.is_file() and not doctor:
-            package = DESKTOP/f"electron-v{PINS['electron']}-{target}.zip"
-            run('/usr/bin/ditto','-x','-k',package,folder)
-    if not exe.is_file():
-        raise RuntimeError('Missing Electron')
     stamp = CACHE/(target+'.json')
     base = CACHE/(target+'-'+fingerprint(target))
     receipt = base/'ready.json'
-    if not receipt.is_file():
+    if stamp.is_symlink() or receipt.is_symlink():
+        raise ValueError('Invalid runtime marker')
+    if receipt.is_file():
+        exe = desktop_executable(target, doctor)
+    else:
         if doctor:
             raise RuntimeError('No native runtime; run --setup')
+        print('Preparing the desktop and native runtime in parallel...')
+        exe, files = installation_files(target)
         # Private venv launchers contain absolute paths. Build in the final directory.
         base.mkdir(parents=True, exist_ok=True)
         (CACHE/'wheels').mkdir(exist_ok=True)
@@ -180,22 +222,22 @@ def provision(target, doctor):
             import uuid
             base.rename(CACHE/('incomplete-'+uuid.uuid4().hex))
             base.mkdir()
-        paths = build(target, base)
+        paths = build(target, base, files)
         record = dict(base=base.name, paths=paths, hashes={k:digest(base/p) for k,p in paths.items()})
-        receipt.write_text(json.dumps(record), encoding='utf8')
-    record = json.loads(receipt.read_bytes())
+        publish_marker(receipt, json.dumps(record).encode())
+    data = receipt.read_bytes()
+    record = json.loads(data)
     if record['base'] != base.name:
         raise ValueError('Invalid native manifest')
     for key, rel in record['paths'].items():
         f = base/rel
         if not f.is_file() or not f.resolve().is_relative_to(CACHE) or (doctor and digest(f)!=record['hashes'][key]):
             raise RuntimeError('Missing or modified native component: '+key)
-    if not doctor:
-        tmp = stamp.with_suffix('.tmp')
-        tmp.write_bytes(receipt.read_bytes())
-        tmp.replace(stamp)
-    elif stamp.read_bytes() != receipt.read_bytes():
+    if stamp.is_file() and stamp.read_bytes() == data:
+        return exe
+    if doctor:
         raise RuntimeError('Run --setup again')
+    publish_marker(stamp, data)
     return exe
 
 
@@ -211,9 +253,10 @@ def main():
     guard = CACHE/'install.lock'
     sys.path.insert(0,str(ROOT/'host'))
     from native_lock import exclusive
+    started = time.monotonic()
     with exclusive(guard):
         exe = provision(opt.target, opt.doctor)
-    print('Native Film ready:', opt.target, flush=True)
+    print('Native Film ready:', opt.target, f'({time.monotonic() - started:.2f}s)', flush=True)
     if opt.doctor or opt.setup:
         return
     if opt.smoke:
