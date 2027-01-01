@@ -263,6 +263,19 @@ def media(args,p):
     if 'duration' in args:require(0<float(args['duration'])<=3600,'目标时长须在 0–3600 秒之间')
     return local(p/'renders'/name,BASE)
 
+def near_black_spans(log, seconds):
+    """Bounded spot-check hints, not a judgement about an intentional fade."""
+    spans = []
+    for start,end in re.findall(
+            r"(?m)^\[blackdetect @ [^\]\r\n]+\] black_start:(\d+(?:\.\d+)?) black_end:(\d+(?:\.\d+)?) ",
+            log):
+        a,b = float(start),float(end)
+        if 0 <= a < b <= seconds and b-a >= .5:
+            spans.append([round(a,3),round(b,3)])
+    # Match the existing focus budget. Favor long gaps over short transitions.
+    return sorted(sorted(spans,key=lambda s:s[0]-s[1])[:12])
+
+
 def inspect_video(args,p,v,*,verified_sha256=None):
     require(v.is_file() and v.stat().st_size>100,'未找到成片')
     meta=probe(v)
@@ -289,21 +302,41 @@ def inspect_video(args,p,v,*,verified_sha256=None):
     ff+=['-map','0:v:0','-map','0:a:0?']
     if au:
         ff+=['-af','volumedetect']
-    ff+=['-f','null','-']
+    cut = v.name.startswith('cut-v')
+    def decode(extra):
+        outputs = ['-f','null','-',*extra]
+        if cut:
+            # Inspect only the full-length null branch, not the review JPEG.
+            scan = 'scale=160:90:flags=area,blackdetect=d=0.5:pic_th=0.998:pix_th=0.01'
+            try:
+                return run(ff+['-vf',scan]+outputs,140)[1]
+            except ValueError as exc:
+                # A stripped binary can reject the graph before decoding starts.
+                # Never swallow a decode failure or fall back to the sheet alone.
+                if not re.search(r"\[AVFilterGraph @ [^\]\r\n]+\] No such filter: 'blackdetect'",str(exc)):
+                    raise
+        return run(ff+outputs,140)[1]
     if sheet.exists():
-        _,log=run(ff,140)
+        log=decode([])
     else:
         with tempfile.TemporaryDirectory() as t:
             tmp=Path(t)/'sheet.jpg'
             vf=f'fps=12/{sec:.6f},scale=400:300:force_original_aspect_ratio=decrease,pad=400:300:(ow-iw)/2:(oh-ih)/2,tile=4x3'
-            _,log=run(ff+['-vf',vf,'-frames:v','1','-q:v','3',tmp],140)
+            log=decode(['-vf',vf,'-frames:v','1','-q:v','3',tmp])
             output(sheet,tmp.read_bytes())
     match=re.search(r'max_volume: ([\d.inf-]+) dB',log)
     peak=match[1] if match else None
     if au and (peak is None or float(peak)<-65):problems.append('音轨静音或音量过低')
-    return dict(file=rel(v),sha256=stem,seconds=sec,fps=round(fps,3),video=vs,audio=au,peak_db=peak,
+    report=dict(file=rel(v),sha256=stem,seconds=sec,fps=round(fps,3),video=vs,audio=au,peak_db=peak,
                 decode_ok=True,technical_pass=not problems,issues=problems,review_sheet=rel(sheet),
                 next='使用 read_image 审阅抽帧，并核对音画同步和事实。技术检查不等于最终审片。')
+    spans = near_black_spans(log,sec) if cut else []
+    if spans:
+        report['near_black'] = spans
+        report['next'] += '近黑候选 near_black 为秒区间，结合创作意图核对，不代表故障。'
+        if not args.get('focus'):
+            report['next'] += '需要时可用 openmontage_review 的 focus 抽查区间中点。'
+    return report
 
 def preview_times(times, duration):
     require(isinstance(times,list) and 1<=len(times)<=24,'请指定 1–24 个抽帧时间（秒）')

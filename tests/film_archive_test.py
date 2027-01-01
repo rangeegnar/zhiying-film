@@ -99,6 +99,73 @@ class Archive(unittest.TestCase):
             spec.loader.exec_module(worker)
         return worker
 
+    def test_refined_cut_hints_cover_gaps_between_sheet_frames_without_failing_fades(self):
+        worker = self.workflow()
+        project = worker.BASE/'one'
+        (project/'artifacts').mkdir(parents=True)
+        meta = dict(streams=[dict(codec_type='video', width=1920, height=1080, avg_frame_rate='30/1')],
+                    format=dict(duration='60'))
+        log = ('comment: black_start:3 black_end:7 black_duration:4\n'
+               '[blackdetect @ 0x1] black_start:0 black_end:1 black_duration:1\n'
+               '[blackdetect @ 0x1] black_start:29 black_end:31 black_duration:2\n'
+               '[blackdetect @ 0x1] black_start:59 black_end:59.966667 black_duration:0.966667')
+        def decode(cmd, seconds):
+            self.assertIn('-xerror',cmd)
+            if '-frames:v' in cmd:
+                Path(cmd[-1]).write_bytes(b'sheet')
+            return '',log
+        for kind in ('cut','rough'):
+            movie = self.store.root/'one'/self.push(packet(kind.encode()),kind=kind)['name']
+            with patch.object(worker,'probe',return_value=meta), patch.object(worker,'run',side_effect=decode) as run:
+                for call in (1,2):
+                    report = worker.inspect_video(dict(needsAudio=False),project,movie)
+                    self.assertEqual(run.call_count,call)
+                    cmd = run.call_args.args[0]
+                    filters = str(cmd[:cmd.index('null')])
+                    self.assertEqual('-frames:v' in cmd,call==1)
+                    self.assertTrue(report['technical_pass'])
+                    self.assertFalse(report['issues'])
+                    if kind=='cut':
+                        self.assertIn('blackdetect',filters)
+                        self.assertEqual(report['near_black'],[[0,1],[29,31],[59,59.967]])
+                        self.assertIn('抽帧',report['next'])
+                    else:
+                        self.assertNotIn('blackdetect',filters)
+                        self.assertNotIn('near_black',report)
+
+    def test_near_black_hints_are_bounded_by_clip_and_focus_budget(self):
+        worker = self.workflow()
+        def span(a,b):
+            return f'[blackdetect @ 0x5] black_start:{a} black_end:{b} black_duration:{b-a}\n'
+        log = span(1,1.2)+span(62,70)+span(9,8)
+        self.assertEqual(worker.near_black_spans(log,60),[])
+        spans = [[i,i+1] for i in range(2,26,2)]
+        log += ''.join(span(a,b) for a,b in spans)+span(39,43)
+        self.assertEqual(worker.near_black_spans(log,60),spans[:11]+[[39,43]])
+
+    def test_missing_optional_filter_preserves_full_decode_and_real_errors(self):
+        worker = self.workflow()
+        movie = self.store.root/'one'/self.push(packet(b'q'))['name']
+        project = worker.BASE/'one'
+        folder = project/'artifacts/om-review'
+        folder.mkdir(parents=True)
+        (folder/(worker.digest(movie)[:20]+'.jpg')).write_bytes(b'sheet')
+        meta = dict(streams=[dict(codec_type='video', width=1920, height=1080, avg_frame_rate='30/1')],
+                    format=dict(duration='60'))
+        missing = ValueError("ffmpeg failed: [AVFilterGraph @ 0x123] No such filter: 'blackdetect'\n")
+        with patch.object(worker,'probe',return_value=meta), \
+                patch.object(worker,'run',side_effect=[missing,('', ''),ValueError('late decode')]) as run:
+            report = worker.inspect_video({},project,movie)
+            self.assertNotIn('near_black',report)
+            self.assertFalse(report['technical_pass'])  # required audio still missing
+            fallback = run.call_args.args[0]
+            self.assertIn('-xerror',fallback)
+            self.assertIn('null',fallback)
+            self.assertNotIn('blackdetect',str(fallback))
+            with self.assertRaisesRegex(ValueError,'late decode'):
+                worker.inspect_video({},project,movie)
+            self.assertEqual(run.call_count,3)
+
     def test_uncached_review_decodes_to_end_and_only_then_publishes_the_sheet(self):
         worker = self.workflow()
         item = self.push(packet(b'q'))
