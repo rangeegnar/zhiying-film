@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import io
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -167,6 +168,82 @@ class Archive(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '归档内容不一致'):
                 worker.preserve(args, project, work, temporary=True)
         self.assertEqual(work.read_bytes(), data)
+
+    def test_interrupted_review_names_verified_cut_without_returning_success(self):
+        worker = self.workflow()
+        data = packet(b'c')
+        self.push(packet(b'r'), kind='rough')
+        item = dict(self.push(data), sha256=hashlib.sha256(data).hexdigest(), rough=False)
+        self.push(packet(b'z'))  # Neither newest nor first is the intended version.
+        with patch.object(archive, 'submit', return_value=item), \
+             patch.object(worker, 'inspect_video', side_effect=TimeoutError('probe timed out')):
+            with self.assertRaisesRegex(ValueError, 'openmontage_review.*cut-v2.mp4.*probe timed out'):
+                worker.preserve({}, worker.BASE/'one', self.root/'unused')
+
+    def test_rough_recheck_recovers_editable_motion_only_for_verified_bytes_and_board(self):
+        worker = self.workflow()
+        sys_path = str(Path(worker.__file__).parent)
+        with patch.object(sys, 'path', [sys_path, *sys.path]):
+            import film_draft
+            from film_refine import fingerprint
+        p = worker.BASE/'one'
+        (p/'renders').mkdir(parents=True)
+        (p/'.dsh-openmontage').touch()
+        data = packet(b'r')
+        sha = hashlib.sha256(data).hexdigest()
+        item = dict(self.push(data, kind='rough'), sha256=sha, rough=True)
+        source = p/'artifacts/rough'/(item['name']+'.json')
+        args = dict(project='one', needsAudio=False, shots=[dict(id='a')])
+        review = dict(project='one', mp4=item['name'], sha256=sha)
+        sections, scenes = [dict(id='s')], [dict(id='a')]
+        with patch.object(sys, 'path', [sys_path, *sys.path]), \
+             patch.object(archive, 'submit', return_value=item) as submit, \
+             patch.object(film_draft, 'approved', return_value=(sections,scenes)), \
+             patch.object(film_draft, 'produce', return_value={}) as produce, \
+             patch.object(worker, 'inspect_video', side_effect=ValueError('late decode')) as inspect:
+            with self.assertRaisesRegex(ValueError, 'openmontage_review.*rough-v1.mp4.*late decode'):
+                worker.main('draft', args)
+            self.assertFalse(source.exists())
+            # Same approvals, different motion and archive. Simulate a partial restore.
+            other = packet(b'v')
+            submit.return_value = dict(self.push(other, kind='rough'), rough=True,
+                                       sha256=hashlib.sha256(other).hexdigest())
+            with self.assertRaisesRegex(ValueError, 'rough-v2.mp4.*late decode'):
+                worker.main('draft', dict(args, shots=[dict(id='a', layers=[])]))
+            inspect.side_effect = None
+            for ok, hash_, changed in [(False,sha,False),(True,'0'*64,False),(True,sha,True)]:
+                scenes[0]['id'] = 'changed' if changed else 'a'
+                inspect.return_value = dict(technical_pass=ok, sha256=hash_)
+                self.assertNotIn('fromRough', worker.main('review', review))
+                self.assertFalse(source.exists())
+            scenes[0]['id'] = 'a'
+            held = source.parent/(worker.pending_motion(item)+'.json')
+            second = source.parent/(worker.pending_motion(submit.return_value)+'.json')
+            original = held.read_bytes()
+            altered = json.dumps(dict(json.loads(original), shots=[])).encode()
+            for data in (second.read_bytes(), altered, b'{', b''):
+                held.write_bytes(data)
+                result = worker.main('review', review)
+                self.assertNotIn('source', result)
+                self.assertNotIn('fromRough', result)
+                self.assertIn('暂存', result['source_issue'])
+                self.assertFalse(source.exists())
+                self.assertEqual(held.read_bytes(), data)
+            held.write_bytes(original)
+            result = worker.main('review', review)
+            self.assertTrue(result['rough'])
+            self.assertEqual(result['fromRough'], item['name'])
+            self.assertEqual(worker.ROOT/result['source'], source)
+            saved = json.loads(source.read_bytes())
+            self.assertNotIn('archiveBinding', saved)
+            self.assertEqual(saved['shots'], args['shots'])
+            self.assertEqual(saved['approvalKey'], fingerprint(sections,scenes))
+            existing = source.read_bytes()
+            held.write_bytes(second.read_bytes())
+            self.assertNotIn('fromRough', worker.main('review', review))
+            self.assertEqual(source.read_bytes(), existing)
+            self.assertEqual(submit.call_count, 2)
+            self.assertEqual(produce.call_count, 2)
 
     def test_socket_commit_is_independent_of_editable_source(self):
         server = archive.serve(self.root)

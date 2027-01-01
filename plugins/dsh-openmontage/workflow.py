@@ -371,6 +371,14 @@ def composition(p):
     return src
 
 
+class ArchivedReviewError(ValueError):
+    """Archive commit and digest succeeded; inspection did not."""
+    def __init__(self,item,cause):
+        self.item=item
+        super().__init__(f'已归档，技术检查未完成。若是临时故障，用 openmontage_review '
+                         f'传 mp4="{item["name"]}" 复查原版本，不必重新渲染。仍须完整审片。原因：{cause}')
+
+
 def preserve(args,p,v,kind='cut',*,temporary=False):
     from film_archive import submit
     try:
@@ -384,9 +392,40 @@ def preserve(args,p,v,kind='cut',*,temporary=False):
         raise ValueError(f'成片未受保护，保留工作文件 {rel(v)}。请检查桌面成片库并重试：{exc}') from exc
     if temporary:
         v.unlink(missing_ok=True)
-    result=inspect_video(args,p,movie,verified_sha256=verified)
+    try:
+        result=inspect_video(args,p,movie,verified_sha256=verified)
+    except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+        raise ArchivedReviewError(item,exc) from exc
     result.update(item,protected=True)
     return result
+
+
+def pending_motion(item):
+    # Not a valid fromRough name. Only an explicit recheck of these bytes can
+    # expose the editable source after a failed inspection.
+    return item['name']+'.'+item['sha256']+'.pending'
+
+
+def recover_motion(p,report):
+    from film_artifacts import encode, read
+    folder=p/'artifacts/rough'
+    pending=folder/(pending_motion(report)+'.json')
+    path=folder/(report['name']+'.json')
+    try:
+        raw=read(pending)
+        if raw is None:return
+        from film_refine import fingerprint, motion_binding
+        motion=json.loads(raw)
+        binding=motion.pop('archiveBinding',None) if isinstance(motion,dict) else None
+        require(binding and binding==motion_binding(report,motion),'暂存编排校验失败')
+    except (OSError,ValueError,RecursionError):
+        report['source_issue']='暂存编排已损坏或与本次归档不匹配，未恢复编辑源。请核对原版暂存文件。'
+        return
+    if read(path) is not None:return
+    from film_draft import approved
+    if motion.get('approvalKey')!=fingerprint(*approved(p)):return
+    output(path,encode(motion))
+    report.update(source=rel(path),fromRough=report['name'])
 
 
 def draft(args,p):
@@ -406,7 +445,15 @@ def draft(args,p):
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
-    result=preserve(args,p,tmp,'rough',temporary=True)
+    try:
+        result=preserve(args,p,tmp,'rough',temporary=True)
+    except ArchivedReviewError as exc:
+        if exc.item['rough']:
+            try:
+                save_motion(p,pending_motion(exc.item),sections,scenes,args,figures,archive=exc.item)
+            except (OSError,ValueError,KeyError) as err:
+                raise ValueError(f'{exc}；另未能暂存初稿编排：{err}') from err
+        raise
     if result['rough']:
         path=save_motion(p,result['name'],sections,scenes,args,figures)
         result.update(source=rel(path),fromRough=result['name'])
@@ -466,6 +513,8 @@ def main(op,args):
                 movie=LIBRARY/p.name/report['name']
             if 'focus' in args:
                 report.update(focus_sheet(args,p,movie,report))
+            if report.get('rough') and report['technical_pass']:
+                recover_motion(p,report)
             return report
         if op=='render':return render(args,p,v)
         raise ValueError('未注册的工具')

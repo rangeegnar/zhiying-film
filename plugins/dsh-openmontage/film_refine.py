@@ -109,7 +109,12 @@ for(const clip of document.querySelectorAll('.clip')){
     return out, clips
 
 
-def save_motion(project,name,sections,scenes,args,figures=None):
+def motion_binding(item, motion):
+    # Detect a swapped or damaged pending file, even for identical approvals.
+    return hashlib.sha256(encode([item['name'], item['sha256'], motion])).hexdigest()
+
+
+def save_motion(project,name,sections,scenes,args,figures=None,*,archive=None):
     folder=project/'artifacts/rough'
     path=folder/(name+'.json')
     chosen={k:args[k] for k in ('format','duration','shots','symbols','needsAudio') if k in args}
@@ -124,6 +129,8 @@ def save_motion(project,name,sections,scenes,args,figures=None):
             audio=checked(project/'assets/audio'/Path(file['file']).name)
             hashes[audio.name]=hashlib.sha256(audio.read_bytes()).hexdigest()
     chosen.update(tracks=tracks,audioHashes=hashes,approvalKey=fingerprint(sections,scenes))
+    if archive is not None:
+        chosen['archiveBinding']=motion_binding(archive,chosen)
     if read(path) is None:
         write(path,encode(chosen))
     return path
