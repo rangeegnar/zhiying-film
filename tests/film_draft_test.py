@@ -351,7 +351,7 @@ class Draft(unittest.TestCase):
             before = before.replace(expand(old,1000),expand(new,1000))
         self.assertEqual(html.read_text(encoding='utf-8'),before)
 
-    def seeded(self, count, blocks, *, staged=False):
+    def seeded(self, count, blocks, *, staged=False, audio=None):
         import tempfile
         from film_refine import fingerprint, install
         sections,_,args = design()
@@ -366,9 +366,53 @@ class Draft(unittest.TestCase):
         for folder in (cli.parent/'dist/vendor/npm/gsap@fixture/dist',project/'hyperframes'):
             folder.mkdir(parents=True)
             (folder/'gsap.min.js').write_bytes(b'// fixture')
+        if audio:
+            from film_artifacts import digest
+            name,data = audio
+            (project/'assets/audio').mkdir(parents=True)
+            (project/'assets/audio'/name).write_bytes(data)
+            (project/'hyperframes'/name).write_bytes(data)
+            args.update(needsAudio=True, audioHashes={name:digest(data)},
+                        tracks={'speech':dict(file=name,seconds=2,text=sections[0]['text'])})
         first = install(project,dict(fromRough='rough-v1.mp4',blocks=blocks,draft=staged),
                         args,sections,scenes,cli)
         return project,first
+
+    def test_inherited_voice_survives_revisions_and_allows_intentional_replacement(self):
+        from film_assemble import assemble, pending
+        name,data = 'cloud-'+'f'*28+'.mp3',b'take A'
+        look = dict(id='look',source='.clip{}')
+        project,first = self.seeded(5,[look],audio=(name,data))
+        clip = project/'hyperframes'/name
+        book = project/'.film-drafts/assembly.json'
+        index = project/'hyperframes/index.html'
+        edit = dict(revision=first['revision'],blocks=[dict(id='detail1',source='<g/>')])
+        before = book.read_bytes(),index.read_bytes()
+        for replacement in (b'take B',None):
+            if replacement is None:
+                clip.unlink()
+            else:
+                clip.write_bytes(replacement)
+            with self.assertRaisesRegex(ValueError,'配音'):
+                pending(project,verify=True)
+            with self.assertRaisesRegex(ValueError,'配音'):
+                assemble(project,edit)
+            self.assertEqual((book.read_bytes(),index.read_bytes()),before)
+        clip.write_bytes(data)
+        second = assemble(project,edit)
+        self.assertFalse(pending(project,verify=True))
+        clip.write_bytes(b'take B')
+        custom = dict(id='voice',source='<audio src="own.mp3"></audio>')
+        third = assemble(project,dict(revision=second['revision'],blocks=[custom]))
+        self.assertFalse(pending(project,verify=True))
+        # Reusing the original filename must not silently adopt the other take.
+        old = dict(id='voice',source='<audio src="./{{0}}"></audio>',rows=[[name]])
+        staged = assemble(project,dict(revision=third['revision'],blocks=[old],draft=True))
+        self.assertTrue(pending(project,verify=True))
+        with self.assertRaisesRegex(ValueError,'配音'):
+            assemble(project,dict(revision=staged['revision'],blocks=[]))
+        self.assertEqual(clip.read_bytes(),b'take B')
+        self.assertEqual((project/'assets/audio'/name).read_bytes(),data)
 
     def test_deferred_rebuild_matches_one_pass_even_at_64_shots(self):
         from film_assemble import assemble, pending

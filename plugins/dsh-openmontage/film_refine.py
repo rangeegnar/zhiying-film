@@ -183,14 +183,18 @@ def install(project,request,args,sections,scenes,bin_dir):
             from workflow import output
             output(target,data)
     copy_once(vendors[-1],dest/'gsap.min.js')
+    audio_hashes={}
     for _,filename in clips:
         source=checked(project/'assets/audio'/Path(filename).name)
         need(re.fullmatch(r'cloud-[a-f0-9]{28}\.mp3',source.name),'非法配音素材')
+        if source.name in audio_hashes:
+            continue
         need(hashlib.sha256(source.read_bytes()).hexdigest()==args['audioHashes'][source.name],
              '已确认的音频发生变化')
         copy_once(source,dest/source.name)
+        audio_hashes[source.name]=args['audioHashes'][source.name]
     result=assemble(project,dict(blocks=[changed.get(k,dict(id=k,source=v)) for k,v in parts.items()],
                                  figureIds=request.get('figureIds',[]),draft=request.get('draft') is True),
-                    inherited=figures,rough_frames=frames)
+                    inherited=figures,rough_frames=frames,audio_hashes=audio_hashes)
     return dict(result,base=name,editable=list(parts),changed=sorted(changed),rebuilt=sorted(rebuild),
                 next_step='续编不再传 fromRough。只传当前 revision 和变动块；可逐镜用 draft=true 暂存，最后一批去掉 draft。')
