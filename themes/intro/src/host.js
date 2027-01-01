@@ -14,15 +14,29 @@ window.__ModuleLoader__.load({
         if (hidden) return
         const el = host.current
         let raf, timer, ended = false
-        const close = () => {
-          if (ended) return
-          ended = finished = true
+        const listeners = new AbortController()
+        const stop = () => {
+          ended = true
+          listeners.abort()
           cancelAnimationFrame(raf)
           clearTimeout(timer)
+        }
+        const close = () => {
+          if (ended) return
+          finished = true
+          stop()
           el.removeAttribute('data-playing')
           el.style.display = 'none'
           hide(true)
         }
+        const skip = event => {
+          if (event.type === 'keydown' && (event.key !== 'Escape' || event.isComposing)) return
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          close()
+        }
+        el.addEventListener('click', skip, {signal: listeners.signal})
+        window.addEventListener('keydown', skip, {capture: true, signal: listeners.signal})
         // Motion and data loading overlap. Never wait indefinitely for either.
         timer = setTimeout(close, LIMIT + 100)
         try {
@@ -49,11 +63,7 @@ window.__ModuleLoader__.load({
           }
           step(start)
         } catch { close() }
-        return () => {
-          ended = true
-          clearTimeout(timer)
-          cancelAnimationFrame(raf)
-        }
+        return stop
       }, [hidden])
       return hidden ? null : createElement('div', {
         ref: host, 'aria-hidden': true, 'data-playing': 'ecnu-zhiying',

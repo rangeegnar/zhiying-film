@@ -3,8 +3,10 @@ The parent broker keeps normal integrity. The job owns the entire child tree.
 """
 import ctypes as C
 from ctypes import wintypes as W
+from pathlib import Path
 import subprocess
 import sys
+import threading
 
 
 def confine():
@@ -45,6 +47,35 @@ def confine():
         if sid:kernel.LocalFree(sid)
 
 
-if __name__=='__main__':
+def warm_locales(root):
+    # The first plugin inventory opens thousands of tiny JSON files on
+    # the Host loop. Overlap first reads with boot; never parse or cache
+    # plugin data here. The worker's cwd is the pinned DSH installation.
+    packages = root/'node_modules/@deepseek-ai'
+    try:
+        if packages.resolve() != packages:
+            return
+        for locales in packages.glob('*/locale'):
+            if locales.resolve() != locales:
+                continue
+            for item in locales.glob('*.json'):
+                if not item.is_symlink() and item.is_file():
+                    with item.open('rb') as stream:
+                        stream.read(1024)
+    except (OSError, RuntimeError):
+        pass  # Best effort only: DSH still owns loading and diagnostics.
+
+
+def run(command):
     confine()
-    sys.exit(subprocess.call(sys.argv[1:],close_fds=False))
+    if command[:1] == ['--warm-locales']:
+        command = command[1:]
+        try:
+            threading.Thread(target=warm_locales,args=(Path.cwd(),),daemon=True).start()
+        except (OSError, RuntimeError):
+            pass
+    return subprocess.call(command,close_fds=False)
+
+
+if __name__=='__main__':
+    sys.exit(run(sys.argv[1:]))
