@@ -73,14 +73,70 @@ class References(unittest.TestCase):
 
 
 class AssetIsolation(unittest.TestCase):
+    png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAO'
+                    'xAGVKw4bAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC')
+
+    def source(self, project, sha, count=1):
+        from film_artifacts import digest, encode
+        stem = 'f1-'+sha[:16]
+        index = project/f'artifacts/figures-{stem}.json'
+        folder = project/'assets/figures'
+        folder.mkdir(parents=True, exist_ok=True)
+        index.parent.mkdir(exist_ok=True)
+        (folder/(stem+'-sheet.png')).write_bytes(self.png)
+        items = []
+        for n in range(1,count+1):
+            key = f'{stem}-{n:02d}'
+            (folder/(key+'.png')).write_bytes(self.png)
+            items.append(dict(id=key,sha256=digest(self.png),page=n,caption=f'Figure {n}. Example'))
+        index.write_bytes(encode(dict(source_sha256=sha, pages_scanned=count, skipped=0,
+                                      limit=None, items=items, sheet_sha256=digest(self.png))))
+        return index, items
+
+    def test_mixed_or_duplicate_rows_cannot_redirect_cached_paper_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve()/'projects/demo'
+            index, (a,) = self.source(project,'a'*64)
+            other, (b,) = self.source(project,'b'*64)
+            doc = json.loads(index.read_bytes())
+            for extra in (b, dict(a,sha256='0'*64), dict(a,id='../other')):
+                with self.subTest(extra=extra['id']):
+                    broken = json.dumps(dict(doc,items=[a,extra])).encode()
+                    index.write_bytes(broken)
+                    with patch.object(figures,'read',wraps=figures.read) as reads:
+                        report = figures.prepare(None,project,'a'*64)
+                    self.assertTrue(report.get('unavailable'))
+                    self.assertNotIn('references',report)
+                    self.assertNotIn(other,[call.args[0] for call in reads.call_args_list])
+                    with self.assertRaises(ValueError):
+                        figures.load(project,a['id'])
+                    self.assertEqual(figures.load(project,b['id'])[1],self.png)
+                    self.assertEqual(index.read_bytes(),broken)
+
+    def test_each_index_is_read_once_per_operation_not_cached_between_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve()/'projects/demo'
+            first, (a,b) = self.source(project,'a'*64,2)
+            second, (c,) = self.source(project,'b'*64)
+            shots = [dict(figure=i['id']) for i in (a,c,b,a)]
+            with patch.object(figures,'read',wraps=figures.read) as reads:
+                self.assertTrue(figures.prepare(None,project,'a'*64)['cached'])
+                self.assertEqual([x.args[0] for x in reads.call_args_list].count(first),1)
+                reads.reset_mock()
+                self.assertEqual(list(figures.selected(project,shots)),[i['id'] for i in (a,c,b)])
+                paths = [x.args[0] for x in reads.call_args_list]
+                self.assertEqual((paths.count(first),paths.count(second)),(1,1))
+            first.write_bytes(b'{}')
+            with self.assertRaises(ValueError):
+                figures.selected(project,shots)
+
     def test_cached_windows_project_reports_portable_paths_without_rewriting_the_index(self):
         from film_artifacts import digest, encode
         project = PureWindowsPath('D:/Film 资料/projects/demo')
         sha = 'a'*64
         stem = 'f1-'+sha[:16]
         key = stem+'-01'
-        png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAO'
-                        'xAGVKw4bAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC')
+        png = self.png
         item = dict(id=key, file=rf'assets\figures\{key}.png', sha256=digest(png))
         index = dict(source_sha256=sha, pages_scanned=1, skipped=0, limit=None,
                      items=[item], sheet_sha256=digest(png))
@@ -129,13 +185,13 @@ class AssetIsolation(unittest.TestCase):
         from film_artifacts import digest
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp).resolve()
-            key = 'f1-'+'a'*16+'-01'
-            data = b'verified image bytes'
-            asset = (dict(sha256=digest(data)), data, (10,10))
+            _, (entry,) = self.source(project,'a'*64)
+            key, data = entry['id'], self.png
+            source = project/'assets/figures'/(key+'.png')
             block = dict(id='art',source='<img src="{{0}}.png">',rows=[[key],[key]])
-            with patch.object(figures,'load',return_value=asset) as load:
+            with patch.object(figures,'read',wraps=figures.read) as reads:
                 draft = assemble(project,dict(blocks=[block],figureIds=[key,key],draft=True))
-                load.assert_called_once_with(project,key)
+                self.assertEqual(sum(call.args[0]==source for call in reads.call_args_list),1)
             png = project/'hyperframes'/(key+'.png')
             state = project/'.film-drafts/assembly.json'
             self.assertEqual(json.loads(state.read_bytes())['figureHashes'], {key:digest(data)})
