@@ -100,14 +100,19 @@ class FilmApproval(unittest.TestCase):
         blocked(pending, '/approval')
         pending = change('proposal_packet', pending, '/approval', {'status':'pending'})
         blocked(pending, '/production_plan/render_runtime')
-        estimate = proposal['cost_estimate']
-        pending = change('proposal_packet', pending, '/cost_estimate', dict(estimate,budget_verdict='over_budget'))
+        def estimate(total, verdict):
+            item = dict(tool='mock', operation='offline', estimated_usd=total)
+            return dict(total_estimated_usd=total, budget_cap_usd=1, line_items=[item], budget_verdict=verdict)
+
+        pending = change('proposal_packet', pending, '/cost_estimate', estimate(2, 'over_budget'))
         blocked(pending, '/cost_estimate')
-        pending = change('proposal_packet', pending, '/cost_estimate', estimate)
-        blocked(pending, '/production_plan/render_runtime')
+        pending = change('proposal_packet', pending, '/production_plan/render_runtime', runtime)
+        blocked(pending, '/cost_estimate')
+        pending = change('proposal_packet', pending, '/cost_estimate/budget_verdict', 'within_budget')
+        blocked(pending, '/cost_estimate')
         # Older, schema-valid files must not be copied into the native log.
         log.write_bytes(policy)
-        result = change('proposal_packet', pending, '/production_plan/render_runtime', runtime)
+        result = change('proposal_packet', pending, '/cost_estimate', estimate(1, 'within_budget'))
         self.assertTrue(result['saved'])
         self.assertFalse(result['checkpoint']['written'])
         self.assertIn('decision_log', result['checkpoint']['reason'])
@@ -115,6 +120,15 @@ class FilmApproval(unittest.TestCase):
         self.assertEqual((self.p/'decision_log.json').read_bytes(), policy)
         self.assertTrue(change('decision_log', result['checkpoint'], '/decisions', [])['saved'])
         self.assertEqual(log.read_bytes(), original)
+        packet = self.p/'artifacts/proposal_packet.json'
+        valid = packet.read_bytes()
+        old = dict(json.loads(valid), cost_estimate=estimate(2, 'within_budget'))
+        packet.write_bytes(self.a.encode(old))
+        rejected = s.checkpoint(self.p, dict(stage='proposal', review='QA'))
+        self.assertFalse(rejected['written'])
+        self.assertIn('预算', rejected['reason'])
+        self.assertFalse(gate.exists())
+        packet.write_bytes(valid)
         return s.checkpoint(self.p, dict(stage='proposal', review='QA'))
 
     def prepare(self, mode, *, repair=False):
@@ -187,6 +201,17 @@ class FilmApproval(unittest.TestCase):
 
     def flow(self, mode):
         self.prepare(mode, repair=True)
+        # A matching legacy snapshot is not sufficient if its own cap was exceeded.
+        path = self.p/'artifacts/proposal_packet.json'
+        original = path.read_bytes()
+        packet = json.loads(original)
+        packet['cost_estimate']['budget_cap_usd'] = 0
+        snapshot = json.loads((self.p/'checkpoint_proposal.json').read_bytes())
+        snapshot['artifacts']['proposal_packet']['cost_estimate'] = packet['cost_estimate']
+        path.write_bytes(self.a.encode(packet))
+        with self.assertRaisesRegex(ValueError, '预算'):
+            self.a.verify_snapshot(self.p, snapshot)
+        path.write_bytes(original)
         self.complete(mode, 'proposal')
         doc = json.loads((self.p/'artifacts/proposal_packet.json').read_text())
         self.assertEqual(doc['approval']['status'], 'approved')

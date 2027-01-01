@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'dsh-openmontage'))
 from workflow import ROOT, locked, pidpath, require
-from film_artifacts import checked, read, write, encode, digest
+from film_artifacts import checked, read, write, encode, digest, over_budget
 from film_figures import scene_sources
 import stagekit
 from lib.checkpoint import (CANONICAL_STAGE_ARTIFACTS, read_checkpoint,
@@ -68,7 +68,7 @@ def verify_snapshot(project, cp):
         packet = cp['artifacts']['proposal_packet']
         require(packet['approval'] == {'status': 'pending'}, '只接收待确认的方案，不能预填批准或预算')
         require(packet['production_plan'].get('render_runtime'), '方案缺少渲染引擎')
-        require(packet['cost_estimate']['budget_verdict'] != 'over_budget', '方案超出预算，须重新规划')
+        require(not over_budget(packet['cost_estimate']), '方案超出预算，须重新规划')
 
 
 def write_stage(project, stage, status, artifacts, cp, metadata):

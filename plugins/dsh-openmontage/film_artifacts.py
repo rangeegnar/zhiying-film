@@ -165,6 +165,13 @@ def film_proposal(project, name):
             and checked(project/'.film-session').is_file())
 
 
+def over_budget(estimate):
+    """A verdict cannot override an explicit cap, including a zero cap."""
+    cap = estimate.get('budget_cap_usd')
+    return (estimate['budget_verdict'] == 'over_budget' or
+            (cap is not None and estimate['total_estimated_usd'] > cap))
+
+
 def proposal_issues(project, name, doc):
     """Catch Film-only review failures before a native checkpoint can copy them."""
     if not film_proposal(project, name):
@@ -187,7 +194,7 @@ def proposal_issues(project, name, doc):
             flag('/approval', '仅提交 {"status":"pending"}，不代填审批意见或预算。')
         if not doc['production_plan'].get('render_runtime'):
             flag('/production_plan/render_runtime', '请填写实际选用的渲染引擎。')
-        if doc['cost_estimate']['budget_verdict'] == 'over_budget':
+        if over_budget(doc['cost_estimate']):
             flag('/cost_estimate', '方案超出预算，应重新规划并核算，不能只改结论；无法满足时停止并说明。')
     return issues[:32]
 
