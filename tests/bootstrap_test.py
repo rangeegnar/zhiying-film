@@ -3,10 +3,12 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,6 +152,35 @@ class Installer(unittest.TestCase):
             subprocess.run(['bash', '-n', ROOT / name], check=True)
         subprocess.run(['bash', ROOT / 'start.sh', '--help'], check=True)
         self.assertEqual(subprocess.call(['bash', ROOT / 'start.sh', '--invalid']), 2)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
+    def test_linux_installer_retries_without_unzip_or_real_setup(self):
+        script = self.root/'install.sh'
+        template = (ROOT/'tools/native/Install.command').read_text()
+        script.write_text(template.replace('BUILD_ID', 'test'))
+        with zipfile.ZipFile(self.root/'film.zip','w') as payload:
+            payload.writestr('start.sh', 'echo "$*" >> "$HOME/launches"\n')
+
+        # No system unzip on PATH. A missing extractor must not claim the
+        # install directory and prevent a retry with the same version.
+        commands = self.root/'commands'
+        commands.mkdir()
+        for tool in ('dirname','uname','mkdir','chmod'):
+            (commands/tool).symlink_to(shutil.which(tool))
+        env = dict(HOME=str(self.root), PATH=str(commands))
+        def install():
+            return subprocess.run(['/bin/bash', script, '--setup'], env=env, capture_output=True, text=True)
+
+        first = install()
+        self.assertEqual(first.returncode, 1)
+        self.assertIn('Install unzip', first.stderr)
+        self.assertFalse((self.root/'.local').exists())
+        (commands/'python3').symlink_to(sys.executable)
+        retry = install()
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual((self.root/'launches').read_text().splitlines(), ['--native --setup','--native --doctor'])
+        menu = self.root/'.local/share/applications/zhiying-film-test.desktop'
+        self.assertIn('/native-test/start"', menu.read_text())
 
     @unittest.skipIf(sys.platform == 'win32', 'POSIX launcher contract')
     def test_posix_mode_selection_before_any_install(self):

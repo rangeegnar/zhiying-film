@@ -20,7 +20,7 @@ Linux 的旧构建（`build/.clone.json`、`host/archives.json`）、旧资料�
 2. 启动反馈：应用菜单「打开运行日志」中的 `Desktop startup page ms` 是本地等待页就绪，不是工作区就绪。此页不接收账户和会话数据。
 3. 工作区：`Desktop handshake ms` 和 `Desktop document loaded ms` 分别是握手和主文档就绪；`--verify` 的 `METRIC startup-editor-observed-ms` 是测试发现输入框的时间，包含轮询和测试开销。这些时间从 Electron 主进程入口累计计算，不包含下载或启动脚本。对比性能请固定机器、版本、缓存和用户目录条件，区分初次运行与热启动。
 
-Windows 使用支持本地脚本的系统 PowerShell、本地 NTFS 短路径（如 `D:\Film`）和系统 curl、tar。Mac 需正常的系统终端、ditto、sandbox-exec。Linux x86_64 需 glibc、Landlock ABI 3 或更高、curl、tar、unzip、sha256sum、字体及 Electron 的 GTK、NSS、ALSA、GBM 等系统库。使用普通账户，不要关闭操作系统或浏览器的沙箱。旧 Linux 桌面仍可用下方 bubblewrap 方案。
+Windows 使用支持本地脚本的系统 PowerShell、本地 NTFS 短路径（如 `D:\Film`）和系统 curl、tar。Mac 需正常的系统终端、ditto、sandbox-exec。Linux x86_64 需 glibc、Landlock ABI 3 或更高、curl、tar、sha256sum、字体及 Electron 的 GTK、NSS、ALSA、GBM 等系统库。Linux 在线安装包另需 `unzip` 或系统 Python 3 来解开内层 ZIP；从 Git 克隆则无需此步骤。使用普通账户，不要关闭操作系统或浏览器的沙箱。旧 Linux 桌面仍可用下方 bubblewrap 方案。
 
 需要联网访问 GitHub、Astral、Node.js、npm、PyPI 和 Chromium 下载站。按 [通用清单](tools/bootstrap/manifest.json) 与 [平台清单](tools/native/manifest.json) 检查下载；在程序目录内构建 `cache/native` 和 `cache/clone`，不全局安装 npm、pip 包。中断可重复运行；迁移程序目录后需移走原缓存再装配，虚拟环境包含绝对路径。安装后测试不要求密钥。冒烟测试只处理临时合成信号，不验证实际模型质量、服务额度或完整创作。
 

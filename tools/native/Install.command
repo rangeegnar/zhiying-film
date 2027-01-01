@@ -4,16 +4,30 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 version=BUILD_ID
-case "$(uname -s)" in
+system=$(uname -s)
+[[ -f film.zip ]] || { echo "Missing film.zip; extract the whole installer first." >&2; exit 1; }
+case "$system" in
   Darwin)
     target="$HOME/Applications/DSH Film $version.app"
-    app="$target/Contents/Resources/film"
     launch="$target/Contents/MacOS/DSH"
+    app="$target/Contents/Resources/film"
+    relative='../Resources/film'
+    extract=(/usr/bin/ditto -x -k film.zip)
     ;;
   Linux)
     target="$HOME/.local/share/zhiying-film/native-$version"
     app="$target/film"
     launch="$target/start"
+    relative='film'
+    # Resolve prerequisites before reserving a version-specific install path.
+    if command -v unzip >/dev/null; then
+      extract=(unzip -q film.zip -d)
+    elif command -v python3 >/dev/null; then
+      extract=(python3 -IB -m zipfile -e film.zip)
+    else
+      echo "Install unzip and retry. No files have been installed." >&2
+      exit 1
+    fi
     ;;
   *) exit 2 ;;
 esac
@@ -21,9 +35,8 @@ esac
 mkdir -p "$(dirname "$target")"
 mkdir "$target"
 mkdir -p "$app" "$(dirname "$launch")"
-if [[ $(uname -s) == Darwin ]]; then
-  /usr/bin/ditto -x -k film.zip "$app"
-  relative='../Resources/film'
+"${extract[@]}" "$app"
+if [[ $system == Darwin ]]; then
   cat > "$target/Contents/Info.plist" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -33,16 +46,13 @@ if [[ $(uname -s) == Darwin ]]; then
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 XML
-else
-  unzip -q film.zip -d "$app"
-  relative='film'
 fi
 printf '#!/bin/bash\nexec /bin/bash "$(dirname "$0")/%s/start.sh" --native "$@"\n' "$relative" > "$launch"
 chmod 755 "$launch"
 echo "Installed at $target; retry with $launch --setup if interrupted."
 "$launch" --setup
 "$launch" --doctor
-if [[ $(uname -s) == Linux ]]; then
+if [[ $system == Linux ]]; then
   mkdir -p "$HOME/.local/share/applications"
   entry="$HOME/.local/share/applications/zhiying-film-$version.desktop"
   unsafe='["`$%\\]'
