@@ -1051,15 +1051,36 @@ function filmTextChoice(value,preference){
     return R.useSyncExternalStore(f=>store.subscribe(f),()=>store.getSnapshot())
   }
   let mirror,registry
+  function watchModelReads(update){
+    let generation=0
+    const refresh=()=>load('refresh')
+    function load(reason){
+      const id=++generation
+      const current=()=>id===generation
+      const finish=failed=>{if(current())update({current,refresh,failed})}
+      update({pending:true,refresh})
+      const force=reason==='refresh',opening=reason==='open'
+      const {status,value}=registry.catalogState.getSnapshot()
+      const retry=opening&&(status==='error'||(status==='ready'&&value?.failures?.length))
+      Promise.all([
+        mirror.ensure({refresh:force||(opening&&!!mirror.getSnapshot().error)}),
+        force||retry?registry.refreshCatalog():registry.readCatalog()
+      ]).then(()=>finish(false),()=>finish(true))
+    }
+    load('open')
+    // Settings changes and reconnects also reload the catalog. Its response
+    // can arrive before ensure() resolves while the previous view says ready.
+    const off=registry.catalogState.subscribe(()=>{
+      if(registry.catalogState.getSnapshot().status==='ready')load('live')
+    })
+    return ()=>{generation++;off()}
+  }
   function Options({shell,directory,pending,draft}){
     const snapshot=useNative(mirror),view=snapshot.view
     const selection=useNative(directory.store)
-    const [failure,warn]=R.useState(false)
-    const refresh=R.useCallback(()=>{
-      warn(false)
-      Promise.all([mirror.ensure({refresh:true}),registry.refreshCatalog()]).catch(()=>warn(true))
-    },[])
-    R.useEffect(refresh,[directory,refresh])
+    const [reads,update]=R.useState(null)
+    R.useEffect(()=>watchModelReads(update),[directory])
+    const refresh=()=>reads?.refresh()
     const {texts,speech:models}=joinModels(selection.groups,configured(view),savedModels(view))
     const entries=texts.map(e=>({...e,id:modelKey(e.provider,e.model)}))
     const {values:v,valid:validHeader,findFigures}=read(draft.draft)
@@ -1072,8 +1093,8 @@ function filmTextChoice(value,preference){
     const selected=entries.find(e=>!e.disabled&&e.id===target)
     const effort=effortPlan(selected?.reasoning,v[5],target===activeId?current?.reasoningEffort:undefined)
     const voiceOK=resolveSpeech(models,v[4]).valid
-    const waiting=snapshot.status==='loading'||selection.status==='loading'
-    const issue=!validHeader?'制作参数无效，请恢复默认后重选。':failure||snapshot.error||selection.error?'模型设置读取失败，请重新打开下拉框。':
+    const waiting=!reads||reads.pending||snapshot.status==='loading'||selection.status==='loading'
+    const issue=!validHeader?'制作参数无效，请恢复默认后重选。':reads?.failed||snapshot.error||selection.error?'模型设置读取失败，请重新打开下拉框。':
       !selected?'请在设置中启用文本模型并重新选择。':
       !effort.valid?'推理等级已变更，请重新选择或恢复默认。':!voiceOK?'请重新选择语音模型和音色，或选择无配音。':''
     const canSubmit=!waiting&&!issue&&!!view
@@ -1108,8 +1129,13 @@ function filmTextChoice(value,preference){
     }
     const fmt={'16:9':'1920 × 1080','9:16':'1080 × 1920','1:1':'1920 × 1920'}[v[1]]
     const hasContent=!!draft.draft.slice(read(draft.draft).tag.length).trim()||!!draft.attachmentIds?.length
-    const submit=()=>{
-      if(canSubmit&&!busy&&hasContent&&valid&&filming(shell.state.getSnapshot()))shell.submit('queue','click')
+    const submit=async()=>{
+      if(!canSubmit||busy||!hasContent||!valid||!reads.current())return
+      // A settings-only reload may not have published any snapshot yet.
+      // If anything changed, require a new click on the updated selection.
+      await mirror.ensure()
+      if(!reads.current()||mirror.getSnapshot()!==snapshot||directory.store.getSnapshot()!==selection||shell.state.getSnapshot()!==draft)return
+      if(filming(draft))shell.submit('queue','click')
     }
     const headline={...align,padding:'17px 20px 13px',borderBottom:hair}
     return h('section',{'aria-label':'视频参数',style:{...style.content,boxSizing:'border-box',width:'100%',height:'100%',display:'flex',flexDirection:'column',minWidth:0,
