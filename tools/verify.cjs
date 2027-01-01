@@ -56,7 +56,8 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  while(Date.now()<deadline){
   if(await playing()){
    assert(intro,'Unexpected branded intro')
-   if(!seen){seen=true;await delay(1950);await photo('intro')}
+   // The wordmark finishes at 2368 ms. photo() primes the compositor for 170 ms.
+   if(!seen){seen=true;await delay(docs?2280:1950);await photo('intro')}
   }
   if(!readyAt&&await run('!!document.querySelector("[contenteditable=true]")'))readyAt=Date.now()
   if(readyAt&&Date.now()-readyAt>1500&&(!intro||seen))break
