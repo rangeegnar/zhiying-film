@@ -282,6 +282,30 @@ def brief():
 
 
 class Checks(unittest.TestCase):
+    def test_failed_hyperframes_checks_keep_report_and_runtime_error(self):
+        from subprocess import CompletedProcess
+        with patch.dict(os.environ,FILM_ENGINE_ROOT=ROOT or str(ADAPTER)):
+            import workflow
+        out = 'first finding\n'+'长'*2400+'\nlast finding'
+        err = 'warning '*500+'runtime failure'
+        result = CompletedProcess([],1,out,err)
+        with patch.dict(os.environ,FILM_NATIVE='',FILM_HYPERFRAMES='cli.mjs',FILM_NODE='node'), \
+                patch.object(workflow.subprocess,'run',return_value=result):
+            for action in ('lint','validate'):
+                with self.subTest(action=action):
+                    with self.assertRaises(ValueError) as exc:
+                        workflow.run([workflow.BIN/'hyperframes',action,'.'])
+                    message = str(exc.exception)
+                    self.assertLessEqual(len(message),1000)
+                    for part in (action,'first finding','last finding','runtime failure'):
+                        self.assertIn(part,message)
+            # Do not expose stdout for unrelated tools, or rewrite successful reports.
+            with self.assertRaises(ValueError) as exc:
+                workflow.run([workflow.BIN/'ffprobe','-v','error'])
+            self.assertNotIn('finding',str(exc.exception))
+            result.returncode = 0
+            self.assertEqual(workflow.run([workflow.BIN/'hyperframes','validate','.']),(out,err))
+
     def test_preview_ranges(self):
         with patch.dict(os.environ, {'FILM_ENGINE_ROOT':ROOT or str(ADAPTER)}):
             from workflow import preview_times
