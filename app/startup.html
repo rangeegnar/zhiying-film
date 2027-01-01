@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>DeepSeek Harness</title>
+<style>
+  :root { color-scheme: light dark; font: 15px system-ui, sans-serif; }
+  body { margin: 0; height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
+  main { text-align: center; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.5px; }
+  p { opacity: .7; margin: 12px 0 25px; }
+  .track { margin: auto; width: 196px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); }
+  .track::before { content: ""; display: block; width: 40%; height: 3px; background: currentColor; border-radius: inherit; transform: translateX(75%); }
+  @media (prefers-reduced-motion: no-preference) {
+    .track::before { animation: slide 1.3s ease-in-out infinite alternate; }
+    @keyframes slide { from { transform: none; } to { transform: translateX(150%); } }
+  }
+</style>
+<main>
+  <h1>DeepSeek Harness</h1>
+  <p role="status">正在准备本地工作区</p>
+  <div class="track" aria-hidden="true"></div>
+</main>
+</html>

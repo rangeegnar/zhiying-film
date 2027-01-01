@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('fs'),path=require('path')
-module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
+module.exports=async({main,app,log,delay,workspace,flags=[],docs=false,startupShot,launchTime})=>{
  const wc=main.webContents
  fs.mkdirSync(path.resolve(__dirname,'../checks'),{recursive:true})
  wc.setBackgroundThrottling(false)
@@ -63,6 +63,7 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
   await delay(100)
  }
  assert(readyAt,'DSH did not finish loading its plugins')
+ if(launchTime!==undefined)step('METRIC startup-editor-observed-ms '+Math.round(readyAt-performance.timeOrigin-launchTime))
  assert.equal(seen,intro,'Intro did not follow its switch / motion preference')
  await wait(async()=>!(await playing()))
  assert.equal(await run('document.body.hasAttribute("data-ecnu-design")'),theme)
@@ -161,6 +162,7 @@ module.exports=async({main,app,log,delay,workspace,flags=[],docs=false})=>{
  else assert(!main.isMenuBarVisible())
  if(docs){
    assert.equal(shots.size,3,'需要两个默认插件和正常动画才能更新 README')
+   if(startupShot)shots.set('startup',startupShot)
    const folder=path.resolve(__dirname,'../docs/screenshots')
    fs.mkdirSync(folder,{recursive:true})
    for(const [id,data] of shots)fs.writeFileSync(path.join(folder,id+'.png'),data)

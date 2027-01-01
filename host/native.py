@@ -172,13 +172,14 @@ def smoke(port, token):
 
 def supervise(child, state, opt, port):
     lines=queue.Queue()
+    cancelled=object()
     def pump():
         for line in child.stdout:
             lines.put(line.decode('utf8','replace').strip())
         lines.put(None)
     def closed():
         sys.stdin.buffer.read(1)
-        lines.put(None)
+        lines.put(cancelled)
     threading.Thread(target=pump,daemon=True).start()
     if not opt.smoke:threading.Thread(target=closed,daemon=True).start()
     ready=False
@@ -193,6 +194,9 @@ def supervise(child, state, opt, port):
             except queue.Empty:
                 if child.poll() is not None:break
                 continue
+            # Closing the waiting window is a normal stop; losing the worker
+            # before it reports a port is still a startup error.
+            if line is cancelled:return
             if line is None:break
             if opt.smoke:
                 required={prefix for prefix in required if not line.startswith(prefix)}

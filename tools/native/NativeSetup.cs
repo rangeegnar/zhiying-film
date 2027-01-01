@@ -43,16 +43,19 @@ internal static class NativeSetup {
         return dest;
     }
 
-    static void Shortcut(string target,string desktop) {
+    static ProcessStartInfo Shortcut(string target,string desktop) {
         string file=Path.Combine(desktop,"DeepSeek Harness (Film).lnk");
         if(File.Exists(file))file=Path.Combine(desktop,Folder+".lnk");
         if(File.Exists(file))throw new IOException("已有同名快捷方式。原有快捷方式未更改。");
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic link=shell.CreateShortcut(file);
-        link.TargetPath=Path.Combine(target,"cache","clone","win32-x64","electron.exe");
-        link.Arguments="\""+Path.Combine(target,"app")+"\" --film-native";
+        var launch=new ProcessStartInfo(Path.Combine(target,"cache","clone","win32-x64","electron.exe"),
+            "\""+Path.Combine(target,"app")+"\" --film-native"){UseShellExecute=true,WorkingDirectory=target};
+        link.TargetPath=launch.FileName;
+        link.Arguments=launch.Arguments;
         link.WorkingDirectory=target;
         link.Save();
+        return launch;
     }
 
     [STAThread]
@@ -70,9 +73,9 @@ internal static class NativeSetup {
                 if(task.ExitCode!=0||!File.Exists(Path.Combine(target,"cache","native","win32-x64.json")))
                     throw new IOException("运行时准备失败。检查网络后重新运行 "+start);
             }
-            Shortcut(target,Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            var launch=Shortcut(target,Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
             if(MessageBox.Show("原生安装完成，是否启动 DeepSeek Harness？","Film",MessageBoxButtons.YesNo)==DialogResult.Yes)
-                Process.Start(new ProcessStartInfo(start){UseShellExecute=true,WorkingDirectory=target});
+                Process.Start(launch);
             return 0;
         } catch(Exception e) {
             if(test)File.WriteAllText(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),"test-error.txt"),e.Message);

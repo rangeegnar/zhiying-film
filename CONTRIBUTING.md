@@ -27,14 +27,14 @@ python3 -m venv .venv
 
 ## UI 变更必须同步 README 截图
 
-修改主题、开场或 Film 界面时，在同一 PR 自动重截受影响的 README 图片，不使用手工拼图或个人工作区。Windows 在仓库根目录执行：
+修改启动页、主题、开场或 Film 界面时，在同一 PR 自动重截受影响的 README 图片，不使用手工拼图或个人工作区。Windows 在仓库根目录执行：
 
 ```powershell
 .\start.cmd --setup
 .\cache\clone\win32-x64\electron.exe app --verify-zhiying --update-readme
 ```
 
-Linux 使用 `bash start.sh --setup`，再运行 `./cache/clone/linux-x64/electron app --verify-zhiying --update-readme`。需开启系统动画，清除 `FILM_TEST_LIBRARY`。命令使用临时工作区、两个默认插件和固定示例，跳过个人附件，不提交制作。验收通过后自动写入 `docs/screenshots/{intro,clean,film}.png`。核对本次 `checks/ui.log` 出现 `PASS README screenshots` 和 `PASS VERIFY`，审阅图片、确认无个人信息，再随 UI 代码提交；不要提交整个 checks 目录。
+Linux 使用 `bash start.sh --native --setup`，再运行 `./cache/clone/linux-x64/electron app --film-native --verify-zhiying --update-readme`。需开启系统动画，清除 `FILM_TEST_LIBRARY`。命令使用临时工作区、两个默认插件和固定示例，跳过个人附件，不提交制作。原生验收通过后自动写入 `docs/screenshots/{startup,intro,clean,film}.png`。核对本次 `checks/ui.log` 出现 `PASS README screenshots` 和 `PASS VERIFY`，审阅图片、确认无个人信息，只提交受影响的图片；不要提交整个 checks 目录。
 
 ## 谁审查什么
 

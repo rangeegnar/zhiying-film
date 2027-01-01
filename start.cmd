@@ -12,7 +12,17 @@ if /i "%~1"=="--smoke" goto native
 goto usage
 
 :native
+rem Same pinned interpreter as windows.ps1 (checked by native_test.py).
+rem Keep the full Python provision/doctor checks; skip only the PowerShell bootstrap.
+set "portable=%CD%\cache\native\py-75454ad2bff6ccd3\python\python.exe"
+if /i not "%PROCESSOR_ARCHITECTURE%"=="AMD64" goto bootstrap
+if not exist "%portable%" goto bootstrap
+"%portable%" -I -B -X utf8 -u "%CD%\tools\native\bootstrap.py" win32-x64 %~1
+goto result
+
+:bootstrap
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File "%CD%\tools\native\windows.ps1" %~1
+:result
 if errorlevel 1 goto fail
 exit /b 0
 
