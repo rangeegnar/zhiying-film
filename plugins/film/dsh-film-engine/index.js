@@ -1,7 +1,7 @@
 import {rememberGuide,reuseGuide} from './guides.js'
 import {renderDraft} from './draft.js'
 import {speak,voiceTool} from './cloud.js'
-import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard,scriptRevision} from './approval.js'
+import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard,scriptRevision,rememberPaper} from './approval.js'
 import {createHash} from 'node:crypto'
 import {writeFile,realpath} from 'node:fs/promises'
 import {join,isAbsolute} from 'node:path'
@@ -34,6 +34,7 @@ DSH 的 approval policy（ask / never）只管工具权限，既不是制片授�
 
 导演判断
 先确定观众看完应理解什么，围绕这一点取舍素材。开场用具体问题、现象或结果吸引注意；每个镜头推进一个意思，结尾用画面回应开场。技术内容优先演示过程、对比和因果，不逐页搬运文档。保留关键数字、单位和限定条件，核对原图，不编造数据。
+论文讲解默认优先使用直接支持论点且清晰的原图表，配合局部放大或动态标注。分镜确认返回 paperSources 时核对候选，不把来源署名算作原图入镜。用户另有要求或改绘更清楚时自行取舍。柱长等表示数值时应与数据比例一致，终审对照来源核查。
 遵守指定主题和配色；自动模式按题材自由设计，不套固定模板。让同一对象在镜头间保持辨识度，用运动解释变化，用停顿突出重点。检查字幕、标注和主体是否互相遮挡。
 
 执行
@@ -132,6 +133,7 @@ export function apply(ctx){
         if(cfg.pipeline&&cfg.pipeline!==result.pipeline)throw Error('本次项目流程不可更改')
         cfg.pipeline=result.pipeline
         if(!cfg.prepared)await initialize(cfg,exec)
+        rememberPaper(cfg,result.paper)
         cfg.guideReads=new Map(Object.values(result.directors||{}).map(path=>[join(engineRoot,path),null]))
         result.approval=modeRule(cfg.mode)
         result.projectDir=dir

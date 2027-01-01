@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
-import {resolveGate,modeRule,filmGuard,requireReceipts,recordReceipt,scriptRevision} from '../plugins/film/dsh-film-engine/approval.js'
+import {resolveGate,modeRule,filmGuard,requireReceipts,recordReceipt,scriptRevision,rememberPaper} from '../plugins/film/dsh-film-engine/approval.js'
 
 // Run the real sidebar components against a minimal session input rather than a second parser.
 function sidebar(initial){
@@ -60,6 +60,33 @@ test('mode is scoped to submission, not tool permission or model arguments',asyn
   assert.equal(filmGuard(undefined,{name:'bash'}),undefined)
   assert.ok(filmGuard(cfg,{name:'bash',arguments:{command:'write_checkpoint()'}}))
   assert.equal(filmGuard(cfg,{name:'read'}),undefined)
+})
+test('source hints do not mix papers or retain an unavailable index',()=>{
+  const cfg={},paper={sha256:'a'.repeat(64),figures:{references:{'1':{page:1}}}}
+  rememberPaper(cfg,paper)
+  rememberPaper(cfg,undefined)
+  assert.deepEqual(cfg.paperRefs,paper.figures.references)
+  rememberPaper(cfg,{...paper,figures:{unavailable:true}})
+  assert.equal(cfg.paperRefs,undefined)
+  rememberPaper(cfg,paper)
+  assert.deepEqual(cfg.paperRefs,paper.figures.references)
+  rememberPaper(cfg,{...paper,sha256:'b'.repeat(64)})
+  rememberPaper(cfg,paper)
+  assert.equal(cfg.paperRefs,undefined)
+})
+test('only the scene gate gets references from the current prepared paper, never model fields',async()=>{
+  const refs={'Table 1':{id:'f1-aaaaaaaaaaaaaaaa-01',page:2,mentions:[]}}
+  const cfg={mode:'全自动制作',id:'qa',prepared:true,pipeline:'animated-explainer'}
+  for(const [stage,paperRefs] of [['scene_plan',undefined],['scene_plan',refs],['assets',refs]]){
+    let request
+    const cp=await resolveGate({},{...cfg,paperRefs},{signal:AbortSignal.timeout(2000)},
+      {stage,paperRefs:{bad:true}},'QA',async(_,req)=>{
+        request=req
+        return {stage,status:'completed'}
+      })
+    assert.equal(cp.status,'completed')
+    assert.deepEqual(request.paperRefs,stage==='scene_plan'?paperRefs:undefined)
+  }
 })
 test('manual confirmation stays on the same call and fails closed',async()=>{
   for(const reply of ['确认并继续','停止本次制作','other','wrong-stage','unavailable']){

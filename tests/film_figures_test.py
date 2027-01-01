@@ -46,6 +46,55 @@ class Candidates(unittest.TestCase):
 
 
 class References(unittest.TestCase):
+    def test_table_between_a_figure_and_its_own_caption_is_not_a_second_figure(self):
+        marks = [('fill-path',(340,145,520,275)),('stroke-path',(346,335,516,426))]
+        text = [(314,289,540,312,'Figure 5: Trend',0,0),
+                (314,438,540,460,'Table 1: Limits',1,0)]
+        plot, grid = figures.regions(600,800,marks,text)
+        self.assertEqual([plot['caption'],grid['caption']],['Figure 5: Trend','Table 1: Limits'])
+        self.assertLess(grid['bbox'][3],438)
+        rows = [dict(id=str(i),page=i,caption=c) for i,c in enumerate(
+            ('Figure 1: Intro',plot['caption'],grid['caption'],'表 10：对照','表三：结果'),1)]
+        refs = figures.numbered(rows)
+        self.assertEqual(set(refs),{'1','5','Table 1','Table 10','Table 三'})
+        figures.note_mentions(refs, 'Table 1: Caption\nSee Table 10 and FIG. 1. 参见表三。',6)
+        figures.note_mentions(refs, 'stable 1, 表 1(a), Table 1–2, Table 1a, see TABLE 1.',7)
+        self.assertEqual({k:v['mentions'] for k,v in refs.items()},
+                         {'1':[6],'5':[],'Table 1':[7],'Table 10':[6],'Table 三':[6]})
+        refs = figures.numbered(rows+[dict(id='6',page=6,caption='表1：重号')])
+        self.assertNotIn('Table 1',refs)
+        self.assertEqual(refs['1']['id'],'1')
+
+    def test_chinese_measurements_do_not_introduce_table_references(self):
+        refs = figures.numbered([dict(id='a',page=1,caption='图1：趋势'),
+                                 dict(id='b',page=2,caption='表1：总量')])
+        plain = '每个点代表1个样本，图表 1 只作示意。'
+        mixed = '按图1讲解。每格代表 1 万人。'
+        explicit = ('参见表1','见表 1','See Table 1.')
+        for page,text in enumerate((plain,mixed,*explicit),3):
+            figures.note_mentions(refs,text,page)
+        self.assertEqual(refs['1']['mentions'],[4])
+        self.assertEqual(refs['Table 1']['mentions'],[5,6,7])
+        self.assertEqual(figures.scene_sources([dict(description=plain)],refs),[])
+        rows = figures.scene_sources([dict(description=mixed),dict(overlay_notes=explicit[0]),
+                                      dict(information_role='参见表1(a)，图表1，表 10')],refs)
+        self.assertEqual(rows,[dict(source='Figure 1',page=1,figure='a',shots=[1]),
+                               dict(source='Table 1',page=2,figure='b',shots=[2])])
+
+    def test_scene_candidates_are_explicit_grouped_and_do_not_echo_project_text(self):
+        chart, grid = ('f1-'+'1'*16+suffix for suffix in ('-01','-02'))
+        refs = figures.numbered([dict(id=chart,page=3,caption='Fig. 1: PRIVATE'),
+                                 dict(id=grid,page=7,caption='Table 1: SECRET')])
+        scenes = [dict(description='PRIVATE 表1',overlay_notes='Table 1'),
+                  dict(information_role='Fig. 1, Figure 10, Table 1(a)'),
+                  dict(description='see Fig. 1.1',required_assets=['表 1']),
+                  dict(id='Figure 1',description='No reference',overlay_notes=None)]
+        self.assertEqual(figures.scene_sources(scenes,refs),[
+            dict(source='Table 1',page=7,figure=grid,shots=[1,3]),
+            dict(source='Figure 1',page=3,figure=chart,shots=[2])])
+        self.assertEqual(figures.scene_sources(scenes,{}),[])
+        self.assertEqual(figures.scene_sources([{}],refs),[])
+
     def test_inline_mentions_are_exact_bounded_and_not_source_text(self):
         entries = [dict(id=str(i),page=i,caption=caption) for i,caption in enumerate([
             'Figure 1. Signal', 'Fig. 10: Rate', 'Figure S1. Other', '图 2-1：波形',

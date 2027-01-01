@@ -40,6 +40,14 @@ export async function initialize(cfg,exec){
   cfg.prepared=true
 }
 
+// A figure number cannot disambiguate multiple papers in the same turn.
+export function rememberPaper(cfg,paper){
+  if(!paper?.sha256)return
+  cfg.paperSha??=paper.sha256
+  if(cfg.paperSha!==paper.sha256)cfg.paperSha=false
+  cfg.paperRefs=cfg.paperSha ? paper.figures?.references : undefined
+}
+
 // Product operations have entry points, never a second native dependency graph.
 const filmEntry={voice:'script',draft:'scene_plan',assemble:'scene_plan',preview:'scene_plan',render:'edit'}
 
@@ -87,6 +95,7 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
   modeRule(cfg.mode)
   if(cfg.stopped||cfg.waiting||!cfg.prepared||!Object.hasOwn(labels,stage))throw Error('当前项目不能确认此阶段')
   const request={stage,review,movie:cfg.movie}
+  if(stage==='scene_plan'&&cfg.paperRefs)request.paperRefs=cfg.paperRefs
   if(stage==='script'&&cfg.voice)request.voice=true
   if(stage==='scene_plan'&&cfg.voice&&cfg.pipeline==='animated-explainer'){
     requireVoiceFit(cfg)
