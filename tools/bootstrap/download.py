@@ -13,6 +13,17 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def _resume(cmd, url):
+    result = subprocess.run([*cmd, '-C', '-', '--write-out', '%{http_code}', url],
+                            stdout=subprocess.PIPE)
+    # curl: 33 = unsupported range, 36 = bad resume, 22 = any HTTP error
+    # with -f. Only HTTP 416 rejects the range; keep progress on e.g. 503.
+    if result.returncode in (33, 36) or (result.returncode == 22 and result.stdout == b'416'):
+        return False
+    result.check_returncode()
+    return True
+
+
 def fetch(path, url, expected, *, windows=False):
     if not url.startswith('https://'):
         raise ValueError('HTTPS required')
@@ -33,15 +44,17 @@ def fetch(path, url, expected, *, windows=False):
         out = subprocess.check_output(['wslpath', '-w', str(part)], text=True).strip()
     cmd = [curl, '-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
            '--connect-timeout', '25', '--max-time', '900', '--retry', '2', '-o', out]
-    if part.is_file() and digest(part) != expected:
-        # A server might ignore Range or have changed the file.
-        if subprocess.call([*cmd, '-C', '-', url]) or digest(part) != expected:
+    partial = part.is_file()
+    verified = partial and digest(part) == expected
+    if partial and not verified:
+        verified = _resume(cmd, url) and digest(part) == expected
+        if not verified:
             part.unlink(missing_ok=True)
-    if not part.exists():
+    if not verified:
         subprocess.run([*cmd, url], check=True)
-    if digest(part) != expected:
-        part.unlink()
-        raise ValueError(f'SHA-256 不匹配，停止安装：{path.name}')
+        if digest(part) != expected:
+            part.unlink()
+            raise ValueError(f'SHA-256 不匹配，停止安装：{path.name}')
     part.replace(path)
     return path
 
