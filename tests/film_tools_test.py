@@ -282,6 +282,34 @@ def brief():
 
 
 class Checks(unittest.TestCase):
+    def test_only_direct_posix_render_uses_cooperative_timeout(self):
+        from subprocess import CompletedProcess
+        with patch.dict(os.environ, FILM_ENGINE_ROOT=ROOT or str(ADAPTER),
+                        FILM_HYPERFRAMES='cli.mjs',FILM_NODE='node',FILM_NATIVE=''), \
+                patch.object(sys, 'path', [str(ADAPTER.parents[1]/'host'),*sys.path]):
+            import workflow, native_render
+            done = CompletedProcess([],0,'report','warning')
+            with patch.object(native_render,'run_posix_render',return_value=done) as render, \
+                    patch.object(workflow.subprocess,'run',return_value=done) as regular:
+                cli = workflow.BIN/'hyperframes'
+                for command in ([cli,'lint','.'],[cli,'validate','.'],[workflow.BIN/'ffmpeg','render']):
+                    workflow.run(command)
+                render.assert_not_called()
+                self.assertEqual(regular.call_count,3)
+                self.assertEqual(workflow.run([cli,'render','.'],620),('report','warning'))
+                if os.name=='posix':
+                    self.assertEqual(render.call_args.args[0],['node','cli.mjs','render','.'])
+                    self.assertEqual(render.call_args.kwargs['timeout'],620)
+                    self.assertEqual(regular.call_count,3)
+                else:
+                    render.assert_not_called()
+                    self.assertEqual(regular.call_count,4)
+                # A plugin upgrade must not break a desktop without this helper.
+                regular.reset_mock()
+                with patch.dict(sys.modules, native_render=None):
+                    self.assertEqual(workflow.run([cli,'render','.'],620),('report','warning'))
+                self.assertEqual(regular.call_args.kwargs['timeout'],620)
+
     def test_failed_hyperframes_checks_keep_report_and_runtime_error(self):
         from subprocess import CompletedProcess
         with patch.dict(os.environ,FILM_ENGINE_ROOT=ROOT or str(ADAPTER)):

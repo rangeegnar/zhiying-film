@@ -58,7 +58,13 @@ def run(cmd, seconds=40, cwd=ROOT):
         cmd=[os.environ['FILM_NODE'],os.environ['FILM_HYPERFRAMES'],*cmd[1:]]
     elif os.name=='nt' and cmd[0] in (BIN/'ffmpeg',BIN/'ffprobe'):
         cmd=[cmd[0].with_suffix('.exe'),*cmd[1:]]
-    p=subprocess.run([str(k) for k in cmd],cwd=cwd,capture_output=True,stdin=subprocess.DEVNULL,
+    launch=subprocess.run
+    if action=='render' and os.name=='posix':
+        try:
+            from native_render import run_posix_render as launch
+        except ImportError:
+            pass  # Standalone plugin or older desktop: keep the existing deadline.
+    p=launch([str(k) for k in cmd],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,stdin=subprocess.DEVNULL,
         text=True,errors='replace',timeout=seconds,env={k:v for k,v in os.environ.items() if not re.search('KEY|TOKEN|SECRET|AUTH|PASSWORD',k,re.I)})
     if p.returncode:
         if action in ('lint','validate'):
