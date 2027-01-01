@@ -1,14 +1,16 @@
 """Assemble director-authored text only. No eval, shell, fetching or render."""
 from collections import OrderedDict
+import hashlib
 import json
 import re
 
-from film_artifacts import LIMIT, digest, encode, read, write
+from film_artifacts import LIMIT, checked, digest, encode, read, write
 from film_figures import bindings, verify_staged
 
 ID = re.compile(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}')
 SLOT = re.compile(r'\{\{([0-9]{1,3})\}\}')
 SHOT = re.compile(r'(detail|rebuild)([0-9]+)')
+CLOUD_AUDIO = re.compile(rb'(?<![\w./-])(?:\./)?(cloud-[a-f0-9]{28}\.mp3)(?![\w./-])')
 # Old fromRough books have no marker. Recognize the generated structure, not
 # arbitrary free compositions that also happen to use names like "detail1".
 LEGACY_SEED = frozenset(('layout','look','player','scene1','end1',
@@ -111,7 +113,23 @@ def expanded(blocks):
     return content
 
 
-def assemble(project, args, *, inherited=None, rough_frames=None):
+def verify_audio(project, content, pins):
+    """Check only literal, still-used local takes inherited from the rough cut."""
+    if pins is None:
+        return
+    if not isinstance(pins, dict) or len(pins) > 64:
+        raise ValueError('初稿配音记录不完整，请核对编排')
+    active = {m[1].decode() for m in CLOUD_AUDIO.finditer(content)}
+    for name in sorted(active & pins.keys()):
+        path = checked(project/'hyperframes'/name)
+        if path.is_file() and 0 < path.stat().st_size <= 16 * 1024 * 1024:
+            with path.open('rb') as audio:
+                if hashlib.file_digest(audio,'sha256').hexdigest() == pins[name]:
+                    continue
+        raise ValueError(f'初稿配音 {name} 缺失或已变化，请恢复原副本；主动换音请使用新文件名并更新引用')
+
+
+def assemble(project, args, *, inherited=None, rough_frames=None, audio_hashes=None):
     path = project / '.film-drafts/assembly.json'
     index = project / 'hyperframes/index.html'
     previous = read(path)
@@ -142,8 +160,10 @@ def assemble(project, args, *, inherited=None, rough_frames=None):
         changes[name] = block
     blocks, promoted = revise_shots(book, changes) if previous else (OrderedDict(), ())
     if rough_frames is not None and not previous:
-        # Only the local seed builder supplies offsets, never the tool request.
+        # Only the local seed builder supplies offsets and take hashes.
         book['roughFrames'] = rough_frames
+        if audio_hashes:
+            book['audioHashes'] = audio_hashes
     blocks.update(changes)
     order = args.get('order', list(blocks))
     if not 1 <= len(order) <= 256 or len(order) != len(set(order)) or set(order) != set(blocks):
@@ -155,6 +175,7 @@ def assemble(project, args, *, inherited=None, rough_frames=None):
     if not draft:
         if not content.strip():
             raise ValueError('编排为空')
+        verify_audio(project, content, book.get('audioHashes'))
         book['published'] = digest(content)
     book['draft'] = draft
     pins, fresh = bindings(project, content, book.get('figureHashes', {}),
@@ -201,6 +222,7 @@ def pending(project, *, verify=False):
     check_shots(book, book['blocks'])
     pins = book.get('figureHashes')
     content = read(project/'hyperframes/index.html')
+    verify_audio(project, content or b'', book.get('audioHashes'))
     if not pins:
         # A partial restore may have the index but not the original image directory.
         pins, _ = bindings(project, content or b'', {}, [], {})
