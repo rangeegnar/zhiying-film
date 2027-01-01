@@ -306,7 +306,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             track = tracks.get(key)
             need(track and track.get('text')==row['text'].strip() and track.get('seconds',0)>0,
                  '缺少与脚本匹配的已验证云端配音：'+key)
-            length = math.ceil(track['seconds']*100)
+            # Compare in seconds as in timing.js: 4.44 * 100 can exceed 444.
+            length = math.floor(track['seconds']*100)
+            if length/100 < track['seconds']:
+                length += 1
             need(length<=end-start, f'配音超出已确认时段：{key}，需调整节奏，不自动截断')
             end = start+length
             clips.append((start,track['file']))
