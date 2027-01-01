@@ -261,8 +261,11 @@ class FilmApproval(unittest.TestCase):
         self.assertTrue(self.save('final_review', review, None)['saved'])
         self.assertIn('终审未通过', self.call(mode, first, 'compose', **kw)['reason'])
         review['status']='pass'
+        if mode == 'manual':
+            review['output_path'] = str(self.a.ROOT / self.movie)
         self.a.write(self.p/'artifacts/final_review.json', self.a.encode(review))
-        self.complete(mode, 'compose', **kw)
+        receipt = self.complete(mode, 'compose', **kw)
+        self.assertEqual(receipt['file'], self.movie)
         self.assertFalse((self.p/'checkpoint_publish.json').exists())
         log = json.loads((self.p/'decision_log.json').read_text())
         self.assertEqual([d['selected'] for d in log['decisions'] if d['category']=='approval_policy'], [mode])
