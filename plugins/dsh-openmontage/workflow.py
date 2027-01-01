@@ -310,7 +310,8 @@ def preview_times(times, duration):
     require(all(type(t) in (float,int) and 0<=t<duration for t in times),'时间须在片长内')
     pts=sorted({round(t,3) for t in times})
     require(len(pts)==len(times) and pts[-1]<duration,'时间重复或越界（毫秒精度）')
-    return ','.join(f'{t:g}' for t in pts)
+    # Preserve the millisecond slots we validated, including past 1,000s.
+    return ','.join(f'{t or 0:.3f}'.rstrip('0').rstrip('.') for t in pts)
 
 
 def focus_sheet(args,p,v,report):
@@ -357,8 +358,22 @@ def preview(args,p):
         if re.fullmatch(r'contact-sheet(?:-\d+)?\.jpg',f.name):sheets.append(rel(f))
         if re.fullmatch(r'frame-\d+-at-[0-9.]+s\.png',f.name):frames.append(rel(f))
     require(len(frames)==len(args['times']),'抽帧数量不符；请检查 '+rel(folder))
-    return dict(times=times,checks=checks,folder=rel(folder),sheets=sheets,frames=frames,
-        next='同轮用 read_image 查看全部预览拼图；可疑处看对应原图。修正后复查，最终仍须审查成片。')
+    # HyperFrames 0.10.81 --at --no-end labels each slot and writes optional
+    # nine-frame grids. A later grid can fail after earlier pages were saved.
+    expected=[rel(folder/f'frame-{i:02d}-at-{t}s.png') for i,t in enumerate(times.split(','))]
+    require(frames==expected,'抽帧序号或时间不符；请检查 '+rel(folder))
+    page_size=9
+    extra=[]
+    for start in range(0,len(frames),page_size):
+        suffix='' if len(frames)<=page_size else f'-{start//page_size+1}'
+        if rel(folder/f'contact-sheet{suffix}.jpg') not in sheets:
+            extra.extend(frames[start:start+page_size])
+    result=dict(times=times,checks=checks,folder=rel(folder),sheets=sheets,frames=frames)
+    if extra:
+        result['extra_frames']=extra
+    targets='已有拼图和 extra_frames 中未覆盖的原帧' if extra else '全部预览拼图'
+    result['next']=f'同轮用 read_image 查看{targets}；可疑处看对应原图。修正后复查，最终仍须审查成片。'
+    return result
 
 
 def composition(p):

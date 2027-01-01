@@ -376,9 +376,40 @@ class Checks(unittest.TestCase):
         with patch.dict(os.environ, {'FILM_ENGINE_ROOT':ROOT or str(ADAPTER)}):
             from workflow import preview_times
         self.assertEqual(preview_times([1.05,0,0.4],2), '0,0.4,1.05')
+        self.assertEqual(preview_times([-0.0,1000.001,1000.002],1200), '0,1000.001,1000.002')
         for points in ([], [0]*25, [True], [1,1], [-1], [2], [float('nan')]):
             with self.assertRaises(ValueError):
                 preview_times(points,2)
+
+    def test_preview_checks_slots_and_reuses_frames_when_grid_is_incomplete(self):
+        with patch.dict(os.environ, {'FILM_ENGINE_ROOT':ROOT or str(ADAPTER)}):
+            import workflow
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            p = root/'projects'/'demo'
+            (p/'hyperframes').mkdir(parents=True)
+            (p/'hyperframes/index.html').write_bytes(b'fixture')
+            args = dict(times=[9.125, *range(9)], duration=10)
+            def check(last, pages):
+                def run(cmd, *rest):
+                    if cmd[1] == 'snapshot':
+                        folder = cmd[-1]
+                        for i, point in enumerate([*range(9), last]):
+                            (folder/f'frame-{i:02d}-at-{point}s.png').write_bytes(b'frame')
+                        for page in pages:
+                            (folder/f'contact-sheet-{page}.jpg').write_bytes(b'grid')
+                    return 'ok', ''
+                with patch.multiple(workflow, ROOT=root, BASE=p.parent, run=run):
+                    return workflow.preview(args,p)
+            for last in (0,9.25):
+                with self.assertRaisesRegex(ValueError,'抽帧'):
+                    check(last,[1,2])
+            self.assertNotIn('extra_frames',check(9.125,[1,2]))
+            for pages, missing in [([1],slice(9,None)),([2],slice(9)),([],slice(None))]:
+                result = check(9.125,pages)
+                self.assertEqual(len(result['sheets']),len(pages))
+                self.assertEqual(result['extra_frames'],result['frames'][missing])
+                self.assertIn('extra_frames',result['next'])
 
     @unittest.skipUnless(ROOT, 'requires local OpenMontage')
     def test_native_checkpoint_does_not_approve_or_overwrite(self):
