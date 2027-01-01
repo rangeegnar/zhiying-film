@@ -102,6 +102,15 @@ def revise_shots(book, changes):
     return OrderedDict((rename.get(k,k),v) for k,v in blocks.items()), rename.values()
 
 
+def expanded(blocks):
+    content = bytearray()
+    for block in blocks.values():
+        content.extend(expand(block, LIMIT - len(content)).encode())
+        if len(content) > LIMIT:
+            raise ValueError('编排超出长度上限')
+    return content
+
+
 def assemble(project, args, *, inherited=None, rough_frames=None):
     path = project / '.film-drafts/assembly.json'
     index = project / 'hyperframes/index.html'
@@ -109,11 +118,22 @@ def assemble(project, args, *, inherited=None, rough_frames=None):
     revision = digest(previous)
     book = json.loads(previous) if previous else {'published': None, 'blocks': {}}
     old = digest(read(index))
+    # A stopped publisher may have replaced the HTML or not. Only those two
+    # exact byte sequences are ours. Never adopt an unrelated manual edit.
+    interrupted = 'baseHtml' in book
+    if interrupted:
+        if book.get('draft') is not True or 'published' in book:
+            raise ValueError('编排发布记录不一致，请核对原稿')
+        base = book.pop('baseHtml')
+        book = {'published': base, **book}
+        if old != base and old == digest(expanded(book['blocks'])):
+            book['published'] = old
     if old != book['published']:
         raise ValueError('已有外部编排或手动修改，保留原文件；请继续使用原有编辑方式')
     if args.get('revision') != revision:
         return dict(conflict=True, revision=revision, order=list(book['blocks']),
-                    action='核对 .film-drafts/assembly.json 后重试')
+                    action=('上次发布中断。核对 .film-drafts/assembly.json 后可用本次 revision 和 blocks=[] 完成发布'
+                            if interrupted else '核对 .film-drafts/assembly.json 后重试'))
     changes = {}
     for block in args.get('blocks', []):
         name = block['id']
@@ -130,11 +150,7 @@ def assemble(project, args, *, inherited=None, rough_frames=None):
         raise ValueError('order 必须按顺序包含全部块名各一次；停用某块时将其 source 置空')
     check_shots(book, order, promoted)
     book['blocks'] = {name: blocks[name] for name in order}
-    content = bytearray()
-    for block in book['blocks'].values():
-        content.extend(expand(block, LIMIT - len(content)).encode())
-        if len(content) > LIMIT:
-            raise ValueError('编排超出长度上限')
+    content = expanded(book['blocks'])
     draft = args.get('draft') is True
     if not draft:
         if not content.strip():
@@ -151,17 +167,24 @@ def assemble(project, args, *, inherited=None, rough_frames=None):
     if digest(read(index)) != old:
         raise ValueError('编排已被外部修改')
     verify_staged(project, pins, fresh)
-    write(path, state)
     if not draft and old != book['published']:
+        # Keep preview/render gated until both atomic replacements complete.
+        # Use baseHtml instead of published so the draft fits the same limit.
+        staging = dict(book, draft=True, baseHtml=old)
+        del staging['published']
+        write(path, encode(staging))
         try:
+            if digest(read(index)) != old:
+                raise ValueError('编排已被外部修改')
             write(index, content)
-        except OSError:
+        except (OSError, ValueError):
             # Fail closed if the index cannot be published.
             if previous:
                 write(path, previous)
             else:
                 path.unlink(missing_ok=True)
             raise
+    write(path, state)
     return dict(revision=digest(state), draft=draft, updated=sorted(changes),
                 blocks=len(order), bytes=len(content), published=book['published'])
 
