@@ -47,19 +47,106 @@ class FilmApproval(unittest.TestCase):
         return self.a.stagekit.persist(Path(ROOT), self.p,
             dict(artifact=name, data=data or self.sample(name), review=review), False)
 
-    def prepare(self, mode):
+    def check_proposal_repair(self, mode, packet, saved, proposal):
+        from schemas.artifacts import load_schema
+        def categories(schema):
+            return schema['properties']['decisions']['items']['properties']['category']['enum']
+
+        s = self.a.stagekit
+        native = categories(load_schema('decision_log'))
+        allowed = [c for c in native if c != 'approval_policy']
+        self.assertIn('approval_policy', native)
+        self.assertEqual(categories(packet['contracts']['decision_log']), allowed)
+        fields = packet['contracts']['proposal_packet']['properties']
+        self.assertEqual(set(fields['approval']['properties']), {'status'})
+        self.assertIn('render_runtime', fields['production_plan']['required'])
+        self.assertIn('user_notes', load_schema('proposal_packet')['properties']['approval']['properties'])
+        args = (Path(ROOT), s.manifest_for(self.p), 'proposal', 'decision_log')
+        self.assertEqual(categories(s.stage_info(*args, project=self.p)['schema']), allowed)
+        self.assertEqual(categories(s.stage_info(*args)['schema']), native)
+        self.assertIn('approval_policy', categories(load_schema('decision_log')))
+        policy = (self.p/'decision_log.json').read_bytes()
+        log = self.p/'artifacts/decision_log.json'
+        original = log.read_bytes()
+        gate = self.p/'checkpoint_proposal.json'
+
+        def change(key, prev, path, value):
+            return s.persist(Path(ROOT), self.p, dict(artifact=key, revision=prev['revision'],
+                changes=[dict(path=path, value=value)], review='QA'), True)
+
+        def blocked(result, path):
+            self.assertFalse(result['saved'])
+            self.assertTrue(result['draft'])
+            self.assertIn(path, [issue['path'] for issue in result['issues']])
+            self.assertNotIn('checkpoint', result)
+            self.assertFalse(gate.exists())
+            self.assertEqual((self.p/'decision_log.json').read_bytes(), policy)
+
+        row = dict(self.a.policy(self.p, mode), decision_id='qa', user_approved=False)
+        bad = change('decision_log', saved, '/decisions', [row])
+        blocked(bad, '/decisions/0/category')
+        bad = change('decision_log', bad, '/decisions/0/category', 'unknown')
+        self.assertEqual(bad['issues'][0]['allowed'], allowed)
+        row.update(category='concept_selection', decision_id='film-mode-qa')
+        bad = change('decision_log', bad, '/decisions/0', row)
+        blocked(bad, '/decisions/0/decision_id')
+        self.assertEqual(log.read_bytes(), original)
+        self.assertTrue(change('decision_log', bad, '/decisions', [])['saved'])
+
+        runtime = proposal['production_plan'].pop('render_runtime')
+        bad = self.save('proposal_packet', proposal)
+        blocked(bad, '/production_plan/render_runtime')
+        pending = change('proposal_packet', bad, '/approval/user_notes', 'QA')
+        blocked(pending, '/approval')
+        pending = change('proposal_packet', pending, '/approval', {'status':'pending'})
+        blocked(pending, '/production_plan/render_runtime')
+        def estimate(total, verdict):
+            item = dict(tool='mock', operation='offline', estimated_usd=total)
+            return dict(total_estimated_usd=total, budget_cap_usd=1, line_items=[item], budget_verdict=verdict)
+
+        pending = change('proposal_packet', pending, '/cost_estimate', estimate(2, 'over_budget'))
+        blocked(pending, '/cost_estimate')
+        pending = change('proposal_packet', pending, '/production_plan/render_runtime', runtime)
+        blocked(pending, '/cost_estimate')
+        pending = change('proposal_packet', pending, '/cost_estimate/budget_verdict', 'within_budget')
+        blocked(pending, '/cost_estimate')
+        # Older, schema-valid files must not be copied into the native log.
+        log.write_bytes(policy)
+        result = change('proposal_packet', pending, '/cost_estimate', estimate(1, 'within_budget'))
+        self.assertTrue(result['saved'])
+        self.assertFalse(result['checkpoint']['written'])
+        self.assertIn('decision_log', result['checkpoint']['reason'])
+        self.assertFalse(gate.exists())
+        self.assertEqual((self.p/'decision_log.json').read_bytes(), policy)
+        self.assertTrue(change('decision_log', result['checkpoint'], '/decisions', [])['saved'])
+        self.assertEqual(log.read_bytes(), original)
+        packet = self.p/'artifacts/proposal_packet.json'
+        valid = packet.read_bytes()
+        old = dict(json.loads(valid), cost_estimate=estimate(2, 'within_budget'))
+        packet.write_bytes(self.a.encode(old))
+        rejected = s.checkpoint(self.p, dict(stage='proposal', review='QA'))
+        self.assertFalse(rejected['written'])
+        self.assertIn('预算', rejected['reason'])
+        self.assertFalse(gate.exists())
+        packet.write_bytes(valid)
+        return s.checkpoint(self.p, dict(stage='proposal', review='QA'))
+
+    def prepare(self, mode, *, repair=False):
         init = self.call(mode, 'init')
         self.assertEqual(init['stages']['proposal']['primary'], 'proposal_packet')
         self.assertTrue(init['stages']['proposal']['gated'])
         self.assertFalse(init['stages']['research']['gated'])
-        self.assertEqual(self.save('research_brief')['checkpoint']['status'], 'completed')
+        research = self.save('research_brief')['checkpoint']
+        self.assertEqual(research['status'], 'completed')
         creative = dict(version='1.0', project_id=self.p.name, decisions=[])
-        self.assertTrue(self.save('decision_log', creative, None)['saved'])
+        saved = self.save('decision_log', creative, None)
+        self.assertTrue(saved['saved'])
         proposal = self.sample('proposal_packet')
         proposal['approval'] = {'status':'pending'}
         proposal['cost_estimate'].update(total_estimated_usd=0, line_items=[])
-        result = self.save('proposal_packet', proposal)
-        self.assertEqual(result['checkpoint']['status'], 'awaiting_human')
+        cp = (self.check_proposal_repair(mode, research['next_stage'], saved, proposal)
+              if repair else self.save('proposal_packet', proposal)['checkpoint'])
+        self.assertEqual(cp['status'], 'awaiting_human')
 
     def complete(self, mode, stage, **kw):
         if mode == 'manual':
@@ -113,7 +200,18 @@ class FilmApproval(unittest.TestCase):
             self.call(mode, op, 'script', **update)
 
     def flow(self, mode):
-        self.prepare(mode)
+        self.prepare(mode, repair=True)
+        # A matching legacy snapshot is not sufficient if its own cap was exceeded.
+        path = self.p/'artifacts/proposal_packet.json'
+        original = path.read_bytes()
+        packet = json.loads(original)
+        packet['cost_estimate']['budget_cap_usd'] = 0
+        snapshot = json.loads((self.p/'checkpoint_proposal.json').read_bytes())
+        snapshot['artifacts']['proposal_packet']['cost_estimate'] = packet['cost_estimate']
+        path.write_bytes(self.a.encode(packet))
+        with self.assertRaisesRegex(ValueError, '预算'):
+            self.a.verify_snapshot(self.p, snapshot)
+        path.write_bytes(original)
         self.complete(mode, 'proposal')
         doc = json.loads((self.p/'artifacts/proposal_packet.json').read_text())
         self.assertEqual(doc['approval']['status'], 'approved')

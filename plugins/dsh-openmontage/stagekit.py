@@ -113,7 +113,29 @@ def contract(schema):
     return out
 
 
-def stage_info(root, manifest, name, artifact=None, guide=False):
+def director_contract(project, name, schema):
+    from film_artifacts import film_proposal
+    view = contract(schema)
+    if not film_proposal(project, name):
+        return view
+    if name == 'decision_log':
+        category = view['properties']['decisions']['items']['properties']['category']
+        if 'enum' in category:
+            # Never mutate the native schema's cached enum.
+            category['enum'] = [k for k in category['enum'] if k != 'approval_policy']
+    else:
+        fields = view['properties']
+        approval = fields['approval']['properties']
+        approval.pop('user_notes', None)
+        approval.pop('approved_budget_usd', None)
+        approval['status']['enum'] = ['pending']
+        required = fields['production_plan']['required']
+        if 'render_runtime' not in required:
+            required.append('render_runtime')
+    return view
+
+
+def stage_info(root, manifest, name, artifact=None, guide=False, *, project=None):
     from lib.pipeline_loader import get_stage_order, get_stage_skill
     from schemas.artifacts import ARTIFACT_NAMES, load_schema
     order = get_stage_order(manifest)
@@ -138,7 +160,7 @@ def stage_info(root, manifest, name, artifact=None, guide=False):
     if artifact:
         if artifact not in ARTIFACT_NAMES:
             raise ValueError('未知产物类型')
-        result['schema'] = contract(load_schema(artifact))
+        result['schema'] = director_contract(project, artifact, load_schema(artifact))
     return result
 
 
@@ -255,7 +277,8 @@ def next_packet(root, project, manifest, stage=None):
     if not name:
         return None
     result = stage_info(root, manifest, name, guide=True)
-    schemas = {k:contract(load_schema(k)) for k in result.get('produces',[]) if k in ARTIFACT_NAMES}
+    schemas = {k: director_contract(project, k, load_schema(k))
+               for k in result.get('produces', []) if k in ARTIFACT_NAMES}
     # A director skill may discuss optional fields at length. List the actual
     # required item keys first so each array element can be checked before send.
     result = dict(required_fields=field_index(schemas), **result)
@@ -266,9 +289,13 @@ def next_packet(root, project, manifest, stage=None):
         result['save_order'] = [k for k in schemas if k != primary] + [primary]
         result['submit_review_with'] = primary
     if name == 'proposal':
+        from film_artifacts import film_proposal
         result['submission_rule'] = ('先单独保存 decision_log，再保存 proposal_packet 并附 review。'
             'approval.status 只能传 pending，不传 user_notes 或 approved_budget_usd。'
             'production_plan 必须有 render_runtime。仅由审批方处理授权，不可以替用户签字。')
+        if film_proposal(project, 'decision_log'):
+            result['submission_rule'] = ('decision_log 只含创作决策，不复制项目授权：禁止 approval_policy 和 film-mode- 前缀。'
+                                         + result['submission_rule'])
     fit_packet(result)
     return result
 
@@ -363,7 +390,7 @@ def checkpoint(project, args):
     from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS, write_checkpoint, read_checkpoint
     from lib.pipeline_loader import get_stage_order, get_stage_human_approval_default
     from schemas.artifacts import ARTIFACT_NAMES, validate_artifact
-    from film_artifacts import checked, digest, read
+    from film_artifacts import checked, digest, proposal_issues, read
 
     stage = args.get('stage')
     manifest = manifest_for(project)
@@ -412,6 +439,12 @@ def checkpoint(project, args):
             raise ValueError('尚有待修正的产物：' + name)
         doc = json.loads(raw)
         validate_artifact(name, doc)
+        # Recheck older native-valid files, too. The native writer also
+        # updates the project's decision log before Film can inspect it.
+        if stage == 'proposal' and (issues := proposal_issues(project, name, doc)):
+            return dict(written=False, stage=stage, artifact=name, revision=digest(raw), issues=issues,
+                        reason=name+'：'+issues[0]['message'],
+                        action='先用 openmontage_patch 局部修正该产物，再重新自审并提交提案检查点。')
         artifacts[name] = doc
     if stage == 'proposal' and artifacts['proposal_packet']['approval']['status'] != 'pending':
         raise ValueError('已有提案决策，请走原生审批流程')
