@@ -68,17 +68,34 @@ printf '#!/bin/bash\napp=%s\n' "$relative" > "$stage/$launch"
 cat >> "$stage/$launch" <<'SH'
 set -euo pipefail
 cd "$(dirname "$0")"
+
+install_menu() (
+  dir="$HOME/.local/share/applications"
+  entry="$dir/zhiying-film-BUILD_ID.desktop"
+  unsafe='["`$%\\]'
+  [[ ! "$PWD" =~ $unsafe && "$PWD" != *$'\n'* && ! -L $dir ]] || return 1
+  printf -v text '[Desktop Entry]\nType=Application\nName=DeepSeek Harness (Film)\nExec="%s"\nTerminal=false\n' "$PWD/start"
+  # A previous run may have published the menu just before being interrupted.
+  # Compare exact bytes without following a link, even if the file is swapped.
+  [[ ! -L $entry ]] || return 1
+  if [[ -e $entry ]]; then
+    [[ -f $entry ]] || return 1
+    dd if="$entry" iflag=nofollow,nonblock status=none | cmp -s - <(printf '%s' "$text")
+    return
+  fi
+  # Publish the complete file without replacing a concurrently created entry.
+  mkdir -p "$dir" || return 1
+  temporary=$(mktemp "$dir/.film-menu.XXXXXXXX") || return 1
+  trap 'rm -f -- "$temporary"' EXIT
+  printf '%s' "$text" > "$temporary" && ln -T -- "$temporary" "$entry"
+)
+
 if [[ -d "$app/.install-pending" && ( $# == 0 || ( $# == 1 && ${1:-} == --setup ) ) ]]; then
   umask 077
   /bin/bash "$app/start.sh" --native --setup
   /bin/bash "$app/start.sh" --native --doctor
-  if [[ $app == film ]]; then
-    mkdir -p "$HOME/.local/share/applications"
-    entry="$HOME/.local/share/applications/zhiying-film-BUILD_ID.desktop"
-    unsafe='["`$%\\]'
-    [[ ! "$PWD" =~ $unsafe && "$PWD" != *$'\n'* ]] || exit 2
-    [[ ! -e $entry && ! -L $entry ]] || { echo "Menu entry already exists: $entry" >&2; exit 1; }
-    ( set -C; printf '[Desktop Entry]\nType=Application\nName=DeepSeek Harness (Film)\nExec="%s"\nTerminal=false\n' "$PWD/start" > "$entry" )
+  if [[ $app == film ]] && ! install_menu; then
+    printf 'Menu conflict or unavailable; existing entries left untouched. Start directly: %q\n' "$PWD/start" >&2
   fi
   rmdir "$app/.install-pending"
   if (( $# )); then exit 0; fi

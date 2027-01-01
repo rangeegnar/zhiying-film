@@ -165,11 +165,12 @@ if [[ $2 == --doctor && -f "$HOME/broken" ]]; then exit 64; fi
         # No system unzip on PATH, even if installed on the CI machine.
         commands = self.root/'commands'
         commands.mkdir()
-        for tool in ('dirname','uname','mkdir','chmod','cat','mktemp','mv','rm','rmdir'):
+        for tool in ('dirname','uname','mkdir','chmod','cat','mktemp','mv','rm','rmdir','cmp','dd','ln'):
             (commands/tool).symlink_to(shutil.which(tool))
         env = dict(HOME=str(self.root), PATH=str(commands))
-        def install(entry=script):
-            return subprocess.run(['/bin/bash', entry, '--setup'], env=env, capture_output=True, text=True, timeout=10)
+        def install(entry=script, *, launch=False):
+            args = [] if launch else ['--setup']
+            return subprocess.run(['/bin/bash', entry, *args], env=env, capture_output=True, text=True, timeout=10)
 
         self.target = self.root/'.local/share/zhiying-film/native-test'
         self.menu = self.root/'.local/share/applications/zhiying-film-test.desktop'
@@ -233,6 +234,61 @@ if [[ $2 == --doctor && -f "$HOME/broken" ]]; then exit 64; fi
         self.assertFalse((self.target/'film/.install-pending').exists())
         self.assertNotEqual(install().returncode, 0)
         self.assertTrue(self.menu.is_file())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
+    def test_matching_menu_reused_after_reinstall_and_interrupted_finalization(self):
+        install = self.linux_installer()
+        (self.root/'commands/python3').symlink_to(sys.executable)
+        launcher = self.target/'start'
+        self.menu.parent.mkdir(parents=True)
+        self.menu.write_text('[Desktop Entry]\nType=Application\nName=DeepSeek Harness (Film)\n'
+                             f'Exec="{launcher}"\nTerminal=false\n')
+        before = self.menu.stat()
+        pending = self.target/'film/.install-pending'
+        first = install()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(first.stderr, '')
+        self.assertFalse(pending.exists())
+        pending.mkdir()  # stopped between publishing the menu and clearing the marker
+        resumed = install(launcher, launch=True)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(resumed.stderr, '')
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.menu.stat().st_ino, before.st_ino)
+        self.assertEqual(self.menu.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual((self.root/'launches').read_text().splitlines()[-1], '--native')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
+    def test_custom_and_linked_menu_cannot_block_or_redirect_direct_launch(self):
+        install = self.linux_installer()
+        (self.root/'commands/python3').symlink_to(sys.executable)
+        self.menu.parent.mkdir(parents=True)
+        self.menu.write_text('[Desktop Entry]\nExec=not-the-launcher\n')
+        original = self.menu.read_bytes()
+        first = install()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn('Start directly', first.stderr)
+        self.assertEqual(self.menu.read_bytes(), original)
+        launcher = self.target/'start'
+        self.assertEqual(install(launcher, launch=True).returncode, 0)
+
+        # The link target is an exact match: following it would wrongly treat it as ours.
+        self.menu.unlink()
+        other = self.root/'other.desktop'
+        other.write_text('[Desktop Entry]\nType=Application\nName=DeepSeek Harness (Film)\n'
+                         f'Exec="{launcher}"\nTerminal=false\n')
+        before = other.read_bytes()
+        self.menu.symlink_to(other)
+        pending = self.target/'film/.install-pending'
+        pending.mkdir()
+        resumed = install(launcher, launch=True)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn('Start directly', resumed.stderr)
+        self.assertFalse(pending.exists())
+        self.assertTrue(self.menu.is_symlink())
+        self.assertEqual(other.read_bytes(), before)
+        self.assertEqual(install(launcher, launch=True).returncode, 0)
+        self.assertEqual((self.root/'launches').read_text().splitlines()[-2:], ['--native','--native'])
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
     def test_existing_install_and_link_are_never_run_or_replaced(self):
