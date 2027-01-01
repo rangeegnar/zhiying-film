@@ -4,13 +4,21 @@
 
 使用 [README 的启动命令](README.md#从源码启动) 即可，**不必再执行下方的手工装配步骤**。启动器不会创建系统快捷方式，不要求管理员身份启动 Electron，不修改 DSH 和 OpenMontage 源码。普通启动会读取本机同一用户已有的 Film 设置；`--setup` 和 `--doctor` 不启动 Host、不连接模型、不迁移配置。首次进入后请自行配置模型。先退出旧客户端，避免争用同一工作区。
 
-| 原生模式 | Windows | macOS（Linux 在 start.sh 后先加 --native） |
+| 原生模式 | Windows | macOS / 全新 Linux |
 | --- | --- | --- |
 | 初始化并启动 | `.\start.cmd` | `bash start.sh` |
 | 只准备依赖和本地构建 | `.\start.cmd --setup` | `bash start.sh --setup` |
 | 离线核对 Electron 下载包、运行时记录和关键文件哈希 | `.\start.cmd --doctor` | `bash start.sh --doctor` |
 | 测试 Host、插件、技术审片与归档 | `.\start.cmd --smoke` | `bash start.sh --smoke` |
 | 在图形桌面上测试隐藏窗口及合成附件 | `.\start.cmd --verify` | `bash start.sh --verify` |
+
+Linux 的旧构建（`build/.clone.json`、`host/archives.json`）、旧资料库配置（`film-library.txt`）或旧工作区（`~/.local/share/zhiying-film/user`）任一存在时，裸命令保留 bubblewrap。此时使用原生模式需在 `start.sh` 后加 `--native`，如 `bash start.sh --native --verify`。原生在线安装器始终明确指定原生模式。没有图形会话时可先用 `--setup`。
+
+**启动慢时先区分三个阶段：**
+
+1. 首次安装：终端显示运行时准备进度。桌面与引擎并行获取，使用固定版本和哈希；全部成功才激活。再次启动复用缓存，`--doctor` 仍完整检查下载包和关键文件。
+2. 启动反馈：应用菜单「打开运行日志」中的 `Desktop startup page ms` 是本地等待页就绪，不是工作区就绪。此页不接收账户和会话数据。
+3. 工作区：`Desktop handshake ms` 和 `Desktop document loaded ms` 分别是握手和主文档就绪；`--verify` 的 `METRIC startup-editor-observed-ms` 是测试发现输入框的时间，包含轮询和测试开销。这些时间从 Electron 主进程入口累计计算，不包含下载或启动脚本。对比性能请固定机器、版本、缓存和用户目录条件，区分初次运行与热启动。
 
 Windows 使用支持本地脚本的系统 PowerShell、本地 NTFS 短路径（如 `D:\Film`）和系统 curl、tar。Mac 需正常的系统终端、ditto、sandbox-exec。Linux x86_64 需 glibc、Landlock ABI 3 或更高、curl、tar、unzip、sha256sum、字体及 Electron 的 GTK、NSS、ALSA、GBM 等系统库。使用普通账户，不要关闭操作系统或浏览器的沙箱。旧 Linux 桌面仍可用下方 bubblewrap 方案。
 
@@ -42,7 +50,7 @@ Windows 交互安装可选择程序父目录，成功后添加桌面快捷方式
 
 ## 保留的旧启动方式
 
-Windows 用 `.\start.cmd --wsl`，Mac 用 `bash start.sh --docker`，Linux 用 `bash start.sh`。可分别再加 `--setup` 或 `--doctor`。以下说明只适用于旧运行时。
+Windows 用 `.\start.cmd --wsl`，Mac 用 `bash start.sh --docker`，Linux 用 `bash start.sh --bubblewrap`。可分别再加 `--setup` 或 `--doctor`。以下说明只适用于旧运行时。
 
 - **Windows**：在本地盘克隆，不放在 UNC 路径。若缺 WSL，按系统要求在管理员终端执行 `wsl --install -d Ubuntu`，必要时重启，打开 Ubuntu 完成用户初始化。在 `wsl -l -v` 确认 Ubuntu 使用版本 2，主目录应为 `/home/<用户名>`。启动在 Windows 终端执行，不需要 PowerShell 7、WSLg 或 Windows Python。
 - **Linux / WSL 后端**：推荐 Ubuntu 24.04+、Debian 12+ x86_64，普通用户，系统 `/usr/bin/python3` 3.11+、PyYAML、curl、CA 证书、GNU tar、gzip、dpkg、fontconfig、bubblewrap。脚本只在交互终端得到同意后才调用 sudo 安装缺失包；非交互环境会打印所需命令。若旧系统 Python 版本不足，请换用受支持的发行版。Linux 还需要图形会话及 GTK、NSS、ALSA、GBM 等库。若命名空间或 Electron 沙箱受限，请让系统管理员配置相应权限，不要禁用沙箱。

@@ -1,12 +1,14 @@
 """No paid services, user projects, system privileges or preinstalled runtimes."""
 import http.client
 import http.server
+import io
 import json
 import os
 from pathlib import Path
 import secrets
 import socket
 import sys
+import threading
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -112,6 +114,22 @@ class NativeDesktop(unittest.TestCase):
             with self.assertRaises((ValueError,OSError)):
                 native_render.request(cmd,folder,8)
             run.assert_called_once()
+
+    def test_cancel_during_startup_is_distinct_from_a_worker_crash(self):
+        finish = threading.Event()
+        def worker_output():
+            finish.wait(3)
+            yield from ()
+
+        child = SimpleNamespace(stdout=worker_output(), poll=lambda: 0)
+        try:
+            with patch.object(sys, 'stdin', SimpleNamespace(buffer=io.BytesIO())):
+                native.supervise(child, self.state, SimpleNamespace(smoke=False), 12345)
+        finally:
+            finish.set()
+        child.stdout = ()
+        with self.assertRaisesRegex(RuntimeError, 'closed before handshake'):
+            native.supervise(child, self.state, SimpleNamespace(smoke=True), 12345)
 
     def test_native_profile_survives_plugin_restage(self):
         base = self.state/'runtime with spaces'

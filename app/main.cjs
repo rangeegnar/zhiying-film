@@ -3,6 +3,7 @@ const {app,BrowserWindow,Menu,dialog,ipcMain,protocol,session,shell,net}=require
 const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url')
 const {spawn}=require('node:child_process')
 const readline=require('node:readline')
+const launchTime=performance.now()
 const qa=!app.isPackaged&&process.argv.includes('--verify-zhiying')
 const docs=qa&&process.argv.includes('--update-readme')
 const product=path.resolve(__dirname,'..')
@@ -44,7 +45,7 @@ function fail(message){
 }
 const stages={library:'正在核对项目资料并保留旧版工程',runtime:'首次启动 · 正在准备 DSH',engine:'首次启动 · 正在准备渲染环境',plugins:'正在装载 Film 1.3',montage:'正在准备 OpenMontage',host:'正在打开本地工作区'}
 const delay=ms=>new Promise(r=>setTimeout(r,ms))
-async function launchHost(){
+async function launchHost(report){
   if(docs&&((process.platform==='darwin'&&!native)||process.env.FILM_TEST_LIBRARY||appearance.flags.length))
     throw Error('README 截图需在 Windows 或 Linux 使用默认插件、空白测试工作区')
   workspace=native?native.workspace:locations.configured(product,qa,app.isPackaged)
@@ -67,7 +68,10 @@ async function launchHost(){
     })
     readline.createInterface({input:child.stdout}).on('line',line=>{
       let data;try{data=JSON.parse(line)}catch{return}
-      if(stages[data.phase])log(stages[data.phase])
+      if(Object.hasOwn(stages,data.phase)){
+        log(stages[data.phase])
+        report?.(stages[data.phase])
+      }
       if(data.module)log(data.module)
       if(Number.isInteger(data.port)&&data.port>1024&&data.port<65536&&data.launch){
         clearTimeout(timer)
@@ -76,8 +80,8 @@ async function launchHost(){
     })
   })
 }
-async function connect(){
-  const info=await launchHost()
+async function connect(report){
+  const info=await launchHost(report)
   if(native){
     archiveDir=native.archive
     if(fs.realpathSync.native(info.engineRoot)!==fs.realpathSync.native(native.root))throw Error('Invalid native workspace')
@@ -208,11 +212,20 @@ async function run(){
     quitting=true
   })
   main.on('closed',()=>app.quit())
-  boot=await connect()
+  let startupShot
+  if(native){
+    const open=require('./startup.cjs')
+    const result=await open(main,connect,{qa,docs,log,launchTime})
+    boot=result.boot
+    startupShot=result.shot
+  }else boot=await connect()
+  if(quitting||ending||main.isDestroyed())return
+  log('Desktop handshake ms='+Math.round(performance.now()-launchTime))
   await main.loadURL(baseURL)
-  if(!qa)main.show()
-  started=true;log('Desktop document loaded')
-  if(qa)await require('../tools/verify.cjs')({main,app,delay,log,workspace,flags:appearance.flags,docs})
+  if(quitting||ending||main.isDestroyed())return
+  if(!qa&&!native)main.show()
+  started=true;log('Desktop document loaded ms='+Math.round(performance.now()-launchTime))
+  if(qa)await require('../tools/verify.cjs')({main,app,delay,log,workspace,flags:appearance.flags,docs,startupShot,launchTime})
 }
 app.on('before-quit',event=>{
   if(child){event.preventDefault();if(!ending||!quitting){
@@ -223,6 +236,12 @@ app.on('before-quit',event=>{
 app.on('window-all-closed',()=>app.quit())
 if(!app.requestSingleInstanceLock())app.quit()
 else{
-  app.on('second-instance',()=>{if(started&&main&&!main.isDestroyed()){if(main.isMinimized())main.restore();main.show();main.focus()}})
+  app.on('second-instance',()=>{
+    if(qa||!main||main.isDestroyed())return
+    if(!started&&!main.isVisible()&&!main.isMinimized())return
+    if(main.isMinimized())main.restore()
+    main.show()
+    main.focus()
+  })
   app.whenReady().then(run).catch(e=>{log(String(e.stack));fail('启动失败：'+e.message)})
 }

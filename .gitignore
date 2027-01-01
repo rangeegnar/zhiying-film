@@ -28,6 +28,7 @@ __pycache__/
 !/docs/screenshots/clean.png
 !/docs/screenshots/film.png
 !/docs/screenshots/intro.png
+!/docs/screenshots/startup.png
 *.mp4
 *.docx
 *.pdf

@@ -23,13 +23,15 @@ cd zhiying-film
 | --- | --- | --- |
 | Windows x64 | `.\start.cmd`（或双击） | 本地 NTFS 盘、系统 PowerShell、curl 和 tar；不用 WSL |
 | macOS Intel / Apple Silicon | `bash start.sh` | 使用对应架构的系统终端和 sandbox-exec；不用 Docker |
-| Linux x64 | `bash start.sh --native` | 图形桌面、GTK 等系统库、Landlock ABI 3+；不用 Docker |
+| Linux x64 | `bash start.sh` | 新环境默认原生；需图形桌面、GTK 等系统库、Landlock ABI 3+ |
 
-第一次联网下载并校验依赖，在本机装配后打开 **DeepSeek Harness**。建议预留 15 GB；不必预装 Node、Python 或 OpenMontage。再次启动仍用上面的命令。进入会话输入 `/film` 即可看到插件；真实制作需要自行配置服务。
+第一次联网下载并校验依赖，建议预留 15 GB；不必预装 Node、Python 或 OpenMontage。安装完成后，**DeepSeek Harness** 会先显示[本地启动状态](docs/screenshots/startup.png)，工作区就绪后进入会话。再次启动仍用同一命令，无需重新安装。输入 `/film` 即可看到插件；真实制作需要自行配置服务。
+
+Linux 检测到旧版构建、资料库配置或工作区时，默认保留 bubblewrap 入口。要试用独立的原生环境，请明确运行 `bash start.sh --native`。不会迁移或覆盖旧会话。
 
 只安装不打开窗口：加 `--setup`。离线检查：加 `--doctor`。改完 Film 插件或公开主题，退出并重新运行即可重新装配，无需重下引擎。见 [前置条件、缓存和排错](BUILDING.md#源码启动与排错)。
 
-> **原生预览版与旧版 0.1.7 安装包不同。** Windows 由本仓库的 `start.cmd` 或原生在线安装器创建的快捷方式启动，旧版快捷方式不会自动升级。在「打开运行日志」里看最后一条 `Start`，`native` 表示原生，`wsl` 表示回退。原生模式使用独立数据目录，不导入 WSL 或 Docker 版会话、模型和项目。退出后可用 `.\start.cmd --wsl`（Ubuntu）、`bash start.sh --docker`（Mac）或 `bash start.sh`（Linux 原有 bubblewrap 模式）回到旧环境。不会静默切换。
+> **原生预览版与旧版 0.1.7 安装包不同。** Windows 使用本仓库的 `start.cmd` 或原生在线安装器创建的快捷方式启动，旧版快捷方式不会自动升级。在「打开运行日志」里看最后一条 `Start`，`native` 表示原生，`wsl` 或 `legacy` 表示旧环境。两套数据分开。退出后可用 `.\start.cmd --wsl`（Ubuntu）、`bash start.sh --docker`（Mac）或 `bash start.sh --bubblewrap`（Linux）回到旧环境。
 
 [贡献与本地验收](CONTRIBUTING.md) · [测试和性能基线](docs/engineering.md) · [发行流程](docs/releasing.md) · [更新日志](CHANGELOG.md)
 

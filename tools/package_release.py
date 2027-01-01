@@ -17,7 +17,7 @@ from prepare import digest, sources
 from campus import ASSETS, theme_files, intro_files
 
 VERSION = r'v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)'
-SCREENSHOTS = {f'docs/screenshots/{name}.png' for name in ('clean','film','intro')}
+SCREENSHOTS = {f'docs/screenshots/{name}.png' for name in ('clean','film','intro','startup')}
 
 
 def git(*args):
@@ -50,7 +50,7 @@ def files_at_head():
                 'Review new source path: ' + name)
         require(not (set(path.parts) & {'node_modules','fixtures','__pycache__','sessions','projects'})
                 and not path.name.startswith('.env')
-                and (name in ASSETS or name in SCREENSHOTS or name == 'themes/intro/src/preview.html' or name == 'start.cmd' or path.suffix.lower() in {
+                and (name in ASSETS or name in SCREENSHOTS or name in ('app/startup.html','themes/intro/src/preview.html','start.cmd') or path.suffix.lower() in {
                     '.md','.py','.cjs','.js','.mjs','.sh','.command','.ps1','.cs',
                     '.json','.conf','.yml','.yaml','.css','.txt',''}),
                 'Unexpected source file: ' + name)
