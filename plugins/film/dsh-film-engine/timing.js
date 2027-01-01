@@ -76,6 +76,10 @@ function verifiedTracks(cfg){
   return {measured,pending}
 }
 
+// A retake is a choice of source, not evidence of its duration. Keep it only
+// for this live Film turn, never in the approved script or tool arguments.
+const retakes=new WeakMap()
+
 // The caller cannot author a measurement. Collect partial calls only within
 // one approved script and keep the cloud cache available for unchanged text.
 export async function measureVoice(cfg,params,signal,speak){
@@ -91,8 +95,11 @@ export async function measureVoice(cfg,params,signal,speak){
   if(cfg.measuring)throw Error('当前配音仍在核验，请等待结果。')
   cfg.measuring=true
   try{
-    const out=await speak(cfg,params,signal)
+    const choices=new Map(retakes.get(cfg))
+    const out=await speak(cfg,params,signal,choices)
+    signal?.throwIfAborted()
     if(stamp!==cfg.scriptStamp||slots!==cfg.voiceSlots)throw Error('脚本已变更，请重新调用 openmontage_voice。')
+    if(choices.size)retakes.set(cfg,choices)
     cfg.tracks??=Object.create(null)
     for(const [i,seg] of out.segments.entries()){
       delete cfg.tracks[seg.id]
