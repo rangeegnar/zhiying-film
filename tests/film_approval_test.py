@@ -152,6 +152,19 @@ class FilmApproval(unittest.TestCase):
         if mode == 'manual':
             pending = self.call(mode, 'inspect', stage, **kw)
             self.assertEqual(json.loads((self.p/f'checkpoint_{stage}.json').read_text())['status'], 'awaiting_human')
+            if stage == 'compose':
+                path = self.p/'checkpoint_compose.json'
+                before = path.read_bytes()
+                edits = self.p/'artifacts/edit_decisions.json'
+                original = edits.read_bytes()
+                self.a.stagekit.persist(Path(ROOT),self.p,dict(artifact='edit_decisions',
+                    revision=self.a.digest(original),changes=[dict(path='/cuts/0/out_seconds',value=7)]),True)
+                with self.assertRaisesRegex(ValueError,'edit'):
+                    self.call(mode,'confirm',stage,stamp=pending['stamp'],**kw)
+                self.assertEqual(path.read_bytes(),before)
+                restored = self.a.stagekit.persist(Path(ROOT),self.p,dict(artifact='edit_decisions',
+                    revision=self.a.digest(edits.read_bytes()),data=json.loads(original)),False)
+                self.assertTrue(restored['saved'])
             result = self.call(mode, 'confirm', stage, stamp=pending['stamp'], **kw)
         else:
             result = self.call(mode, 'auto', stage, **kw)
@@ -249,6 +262,7 @@ class FilmApproval(unittest.TestCase):
                 self.revise_before_scenes(mode, receipt)
         edits = dict(self.sample('edit_decisions'), render_runtime='remotion')
         self.assertEqual(self.save('edit_decisions', edits)['checkpoint']['status'], 'completed')
+        self.delivery_revisions(mode)
         report = self.sample('render_report')
         report['outputs'][0]['path'] = self.movie
         self.assertTrue(self.save('render_report', report, None)['saved'])
@@ -269,6 +283,33 @@ class FilmApproval(unittest.TestCase):
         self.assertFalse((self.p/'checkpoint_publish.json').exists())
         log = json.loads((self.p/'decision_log.json').read_text())
         self.assertEqual([d['selected'] for d in log['decisions'] if d['category']=='approval_policy'], [mode])
+
+    def delivery_revisions(self, mode):
+        s = self.a.stagekit
+        for stage, name, field, value in [
+                ('scene_plan','scene_plan','/scenes/0/description','Different scene'),
+                ('assets','asset_manifest','/assets/0/path','assets/other.mp4'),
+                ('edit','edit_decisions','/cuts/0/out_seconds',6)]:
+            doc = self.p/'artifacts'/(name+'.json')
+            before = doc.read_bytes()
+            cp = self.p/('checkpoint_'+stage+'.json')
+            original = cp.read_bytes()
+            changed = s.persist(Path(ROOT),self.p,dict(artifact=name,revision=self.a.digest(before),
+                changes=[dict(path=field,value=value)],review='new QA'),True)
+            self.assertTrue(changed['saved'])
+            self.assertEqual(changed['checkpoint']['status'],'revision_required')
+            self.assertEqual(s.checkpoint(self.p,dict(stage=stage,review='new QA'))['status'],'revision_required')
+            with self.assertRaisesRegex(ValueError,stage):
+                self.call(mode,'inspect' if mode=='manual' else 'auto','compose',movie=self.movie)
+            for op in ('assemble','preview','render'):
+                with self.assertRaisesRegex(ValueError,stage):
+                    s.require_delivery(self.p,op)
+            self.assertFalse((self.p/'checkpoint_compose.json').exists())
+            restored = s.persist(Path(ROOT),self.p,dict(artifact=name,revision=changed['revision'],
+                data=json.loads(before)),False)
+            self.assertTrue(restored['saved'])
+            s.require_delivery(self.p,'render')
+            self.assertEqual(cp.read_bytes(),original)
 
     def test_auto_full(self):
         self.flow('auto')

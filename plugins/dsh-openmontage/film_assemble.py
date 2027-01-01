@@ -114,11 +114,11 @@ def expanded(blocks):
 
 
 def verify_audio(project, content, pins):
-    """Check only literal, still-used local takes inherited from the rough cut."""
+    """Check only literal, still-used local takes staged by Film."""
     if pins is None:
         return
     if not isinstance(pins, dict) or len(pins) > 64:
-        raise ValueError('初稿配音记录不完整，请核对编排')
+        raise ValueError('配音记录不完整，请核对编排')
     active = {m[1].decode() for m in CLOUD_AUDIO.finditer(content)}
     for name in sorted(active & pins.keys()):
         path = checked(project/'hyperframes'/name)
@@ -126,7 +126,7 @@ def verify_audio(project, content, pins):
             with path.open('rb') as audio:
                 if hashlib.file_digest(audio,'sha256').hexdigest() == pins[name]:
                     continue
-        raise ValueError(f'初稿配音 {name} 缺失或已变化，请恢复原副本；主动换音请使用新文件名并更新引用')
+        raise ValueError(f'配音 {name} 缺失或已变化，请恢复原副本；主动换音请使用新文件名并更新引用')
 
 
 def assemble(project, args, *, inherited=None, rough_frames=None, audio_hashes=None):
@@ -160,7 +160,7 @@ def assemble(project, args, *, inherited=None, rough_frames=None, audio_hashes=N
         changes[name] = block
     blocks, promoted = revise_shots(book, changes) if previous else (OrderedDict(), ())
     if rough_frames is not None and not previous:
-        # Only the local seed builder supplies offsets and take hashes.
+        # Only the local seed builder supplies shot offsets.
         book['roughFrames'] = rough_frames
         if audio_hashes:
             book['audioHashes'] = audio_hashes
@@ -170,6 +170,18 @@ def assemble(project, args, *, inherited=None, rough_frames=None, audio_hashes=N
         raise ValueError('order 必须按顺序包含全部块名各一次；停用某块时将其 source 置空')
     check_shots(book, order, promoted)
     book['blocks'] = {name: blocks[name] for name in order}
+    if 'voiceBlock' in args:
+        from film_preflight import Inputs
+        from film_refine import voice_block
+        slot = args['voiceBlock']
+        if not isinstance(slot,str) or changes.get(slot) != dict(id=slot,source=''):
+            raise ValueError('voiceBlock 须指定本批次空块的 id，放在合成容器内')
+        doc = Inputs(expanded(book['blocks']).decode())
+        if any(tag == 'audio' for tag,_,_ in doc.players):
+            raise ValueError('已有音轨，请勿重复加入配音。请保留现有音轨或先明确移除它')
+        source,pins = voice_block(project,args)
+        book['blocks'][slot] = dict(id=slot,source=source)
+        book['audioHashes'] = pins
     content = expanded(book['blocks'])
     draft = args.get('draft') is True
     if not draft:

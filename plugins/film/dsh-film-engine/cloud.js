@@ -18,14 +18,14 @@ export function voiceTool(){
 }
 async function verify(path,signal,selected){
   if(await realpath(path)!==path)throw Error()
-  if(selected){
-    const file=await stat(path)
-    if(!file.isFile()||file.size!==selected.size||digest(await readFile(path,{signal}))!==selected.digest)throw Error()
-  }
+  const file=await stat(path)
+  if(!file.isFile()||file.size<65||file.size>16777216)throw Error()
+  const sha256=digest(await readFile(path,{signal}))
+  if(selected&&(file.size!==selected.size||sha256!==selected.digest))throw Error()
   const result=await run(process.env.HYPERFRAMES_FFPROBE_PATH||join(root,'.local-setup/bin/ffprobe'),['-v','error','-protocol_whitelist','file','-f','mp3','-show_entries','stream=codec_name:format=duration','-of','json',path],{timeout:6500,signal,windowsHide:true})
   const d=JSON.parse(result.stdout),n=Number(d.format?.duration)
   if(!d.streams?.some(x=>x.codec_name==='mp3')||!Number.isFinite(n)||n<=0)throw Error('invalid MP3')
-  return +n.toFixed(3)
+  return {seconds:+n.toFixed(3),sha256}
 }
 export async function speak(cfg,args,signal,choices=new Map()){
   const route=cfg.speech,seq=args.segments
@@ -58,19 +58,19 @@ export async function speak(cfg,args,signal,choices=new Map()){
       try{
         // Never turn a missing selected take into a new paid request.
         const exists=!!selected||await stat(path).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e})
-        let seconds
-        if(exists)seconds=await verify(path,signal,selected)
+        let verified
+        if(exists)verified=await verify(path,signal,selected)
         else{
           const bytes=await route.synthesize(text,signal)
           signal?.throwIfAborted()
           if(bytes.length<65||bytes.length>16777216)throw Error()
           await writeFile(tmp,bytes,{mode:0o600,flag:'wx'})
-          seconds=await verify(tmp,signal)
+          verified=await verify(tmp,signal)
           signal?.throwIfAborted()
           await rename(tmp,path)
-          if(retake)choices.set(slot,{key,size:bytes.length,digest:digest(bytes)})
+          if(retake)choices.set(slot,{key,size:bytes.length,digest:verified.sha256})
         }
-        results.set(key,{status:exists?'cached':'generated',file:relative(root,path).replaceAll('\\','/'),seconds})
+        results.set(key,{status:exists?'cached':'generated',file:relative(root,path).replaceAll('\\','/'),...verified})
       }catch{
         await unlink(tmp).catch(()=>{})
         signal?.throwIfAborted()

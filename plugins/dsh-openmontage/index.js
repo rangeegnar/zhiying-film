@@ -71,8 +71,8 @@ const defs = [
       }}}
     }}}
   }],
-  ['openmontage_preview','编排完成后合并运行 HyperFrames lint、validate 和关键时间点抽帧。返回项目内的拼图和原图路径；修改后只复查受影响镜头及相邻转场。预览不能代替成片审核。',{
-    project,duration,times:{type:'array',required:true,items:{type:'number'},description:'1–24 个时间点，单位秒，需覆盖动作与转场'}
+  ['openmontage_preview','编排完成后先核对本地素材和音轨，再运行 HyperFrames lint、validate 和关键时间点抽帧。返回项目内的拼图和原图路径；修改后只复查受影响镜头及相邻转场。预览不能代替成片审核。',{
+    project,duration,needsAudio,times:{type:'array',required:true,items:{type:'number'},description:'1–24 个时间点，单位秒，需覆盖动作与转场'}
   }],
   ['openmontage_render','仅在用户已确认制作、决定使用 HyperFrames 并完成编排之后调用。对项目 hyperframes/index.html 做 lint，离线 30fps 高质量渲染后提交只读成片库，自动做技术检查并抽帧。不能替代审片、事实核对与流程检查点。',{project,mp4,duration,needsAudio}],
   ['openmontage_review','对当前视频项目已有 MP4 一次检查音视频流、尺寸帧率、解码、静音、时长、散列并抽帧；不重新渲染。如需细看，一次传全部关键时间 focus，额外返回实片拼图。需读图进行视觉审查。',{project,mp4:{...mp4,required:true},duration,needsAudio,focus:{type:'array',items:{type:'number'},description:'1–12 个需要细看的秒数'}}]

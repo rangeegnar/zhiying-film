@@ -338,7 +338,7 @@ def focus_sheet(args,p,v,report):
 
 def preview(args,p):
     """Keep all evidence in the project; /tmp is not shared across DSH tools."""
-    src=composition(p)
+    src,stamp=preflight(p,args)
     times=preview_times(args.get('times'),args.get('duration',3600))
     cli=BIN/'hyperframes'
     folder=local(p/'artifacts/om-preview'/uuid.uuid4().hex[:14],BASE)
@@ -357,6 +357,8 @@ def preview(args,p):
         if re.fullmatch(r'contact-sheet(?:-\d+)?\.jpg',f.name):sheets.append(rel(f))
         if re.fullmatch(r'frame-\d+-at-[0-9.]+s\.png',f.name):frames.append(rel(f))
     require(len(frames)==len(args['times']),'抽帧数量不符；请检查 '+rel(folder))
+    from film_artifacts import encode, write
+    write(p/'.film-drafts/preview.json',encode(stamp))
     return dict(times=times,checks=checks,folder=rel(folder),sheets=sheets,frames=frames,
         next='同轮用 read_image 查看全部预览拼图；可疑处看对应原图。修正后复查，最终仍须审查成片。')
 
@@ -369,6 +371,12 @@ def composition(p):
     require(index.is_file(),'缺少 hyperframes/index.html')
     require(not any(k.is_symlink() for k in src.rglob('*') if '.hyperframes' not in k.parts),'合成素材不能使用软链接')
     return src
+
+
+def preflight(p,args):
+    from film_preflight import inputs
+    src=composition(p)
+    return src,inputs(src,args,probe,digest)
 
 
 class ArchivedReviewError(ValueError):
@@ -461,10 +469,13 @@ def draft(args,p):
 
 
 def render(args,p,v):
-    src=composition(p)
-    index=local(src/'index.html',BASE)
-    if args.get('needsAudio',True):
-        require(re.search(r'<(?:audio|video)\b',index.read_text(),re.I),'没有检测到音视频元素，请先接入配音或确认需要无声视频')
+    from film_artifacts import read
+    src,stamp=preflight(p,args)
+    previous=read(p/'.film-drafts/preview.json')
+    if previous is not None:
+        before=json.loads(previous)
+        changed=[name for name in stamp if stamp[name]!=before.get(name)]
+        require(not changed,'预览后编排或素材已变化：'+'、'.join(changed[:5])+'。请核对并重新预览后再渲染')
     cli=BIN/'hyperframes'
     run([cli,'lint','.'],60,src)
     tmp=local(v.parent/('draft-'+uuid.uuid4().hex+'.mp4'),BASE)
@@ -481,6 +492,8 @@ def main(op,args):
     p=pidpath(args.get('project'))
     require(local(p/'.dsh-openmontage',BASE).is_file(),'请先在新目录调用 openmontage_prepare')
     with locked(p):
+        if op in ('render','preview') or (op=='assemble' and args.get('draft') is not True):
+            stagekit.require_delivery(p,op)
         if op in ('save','patch'):
             return stagekit.persist(ROOT,p,args,patch=op=='patch')
         if op=='assemble':

@@ -311,9 +311,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         raise error(message+(ids if len(message)+len(ids)<=1100 else ''))
 
     clips = []
+    for row,start,end,track in voice_windows(sections,args):
+        if track:
+            clips.append((start,track['file']))
+        for a,b,caption in captions(row['text'],start,end,int(w*1.65/fs)):
+            emit(64,a,b,caption,'Subs')
+    return ''.join(lines),clips
+
+
+def voice_windows(sections, args):
+    """One approved clock for the draft, seeded refinement and independent voice blocks."""
     tracks = args.get('tracks') or {}
-    for (_,start,end),row in zip(list(timed(sections,duration,continuous=False)),sections):
+    for (_,start,end),row in zip(timed(sections,args['duration'],continuous=False),sections):
         key = row['id']
+        track = None
         if args.get('needsAudio'):
             track = tracks.get(key)
             need(track and track.get('text')==row['text'].strip() and track.get('seconds',0)>0,
@@ -324,10 +335,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 length += 1
             need(length<=end-start, f'配音超出已确认时段：{key}，需调整节奏，不自动截断')
             end = start+length
-            clips.append((start,track['file']))
-        for a,b,caption in captions(row['text'],start,end,int(w*1.65/fs)):
-            emit(64,a,b,caption,'Subs')
-    return ''.join(lines),clips
+        yield row,start,end,track
 
 
 def _figure_inputs(cmd, scenes, args, figures, offset):

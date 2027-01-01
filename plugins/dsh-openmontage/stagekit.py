@@ -310,34 +310,65 @@ def completed_packet(root, project, args):
     return result
 
 
+def review_inputs(project):
+    # Keep the standalone adapter's original script/scene checks. Film's
+    # explainer also consumes the other approved production snapshots.
+    from film_artifacts import checked
+    names = {'script':'script', 'scene_plan':'scene_plan'}
+    if (checked(project/'.film-session').is_file() and
+            checked(project/'.dsh-openmontage').read_text() == 'animated-explainer'):
+        from lib.checkpoint import CANONICAL_STAGE_ARTIFACTS
+        names.update({s:CANONICAL_STAGE_ARTIFACTS[s] for s in ('research','proposal','assets','edit')})
+    return names
+
+
 def revision_notice(project, stage, checkpoint):
-    """Only compare the two exact snapshots also required by the draft gate."""
-    if stage not in ('script','scene_plan') or not checkpoint:
-        return None
-    if checkpoint.get('status') not in ('completed','awaiting_human'):
+    if not checkpoint or checkpoint.get('status') not in ('completed','awaiting_human'):
         return None
     from film_artifacts import read
-    raw=read(project/'artifacts'/(stage+'.json'))
-    if raw and json.loads(raw)==checkpoint['artifacts'].get(stage):
+    name = review_inputs(project).get(stage)
+    if not name:
+        return None
+    for key in ([name,'decision_log'] if stage=='proposal' else [name]):
+        raw = read(project/'artifacts'/(key+'.json'))
+        if not raw or json.loads(raw) != checkpoint['artifacts'].get(key):
+            break
+    else:
         return None
     return dict(stage=stage, written=False, existing=True, status='revision_required',
-                reason=stage+' 工作稿与检查点不一致，旧审批不覆盖该修订。',
-                action='请按原生修订流程复审当前版本并更新对应检查点，不重复提交全文，不删除旧版。')
+                reason=stage+' 工作稿 '+key+' 与检查点不一致，旧审批不覆盖该修订。',
+                action='如属误改，请核对原批准内容并用当前 revision 恢复变动字段。保留新内容须重新审查确认，未完成前只能暂存，不能交付。')
 
 
 def stale_reviews(project, *, only=None):
-    """Resume checks both snapshots. A save only reports its own revision."""
+    """A save only reports its own revision."""
     from film_artifacts import checked
     from lib.checkpoint import read_checkpoint
     result=[]
-    for k in ('script','scene_plan'):
-        if only is not None and k != only:
+    for k,name in review_inputs(project).items():
+        if only is not None and name != only and not (k=='proposal' and only=='decision_log'):
             continue
         if checked(project/('checkpoint_'+k+'.json')).is_file():
             issue=revision_notice(project,k,read_checkpoint(project.parent,project.name,k))
             if issue:
                 result.append(issue)
     return result
+
+
+def require_delivery(project, op):
+    """Inside the project lock. A JS receipt alone cannot vouch for current bytes."""
+    if 'edit' not in review_inputs(project):
+        return
+    # Authoring can begin after scene_plan. Never skip an existing later gate.
+    from film_artifacts import checked
+    target = 'assets'
+    if op=='render' or checked(project/'checkpoint_edit.json').exists():
+        target = 'compose'
+    elif checked(project/'checkpoint_assets.json').exists():
+        target = 'edit'
+    _, issue = check_priors(project,'animated-explainer',manifest_for(project),target)
+    if issue:
+        raise ValueError(issue['reason']+issue['action'])
 
 
 def section_windows(sections):

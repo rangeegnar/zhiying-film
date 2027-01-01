@@ -125,7 +125,9 @@ node --test tests/*.test.mjs
 - 准备：缓存本地能力清单 10 分钟，元数据变化或 `openmontage_prepare(refresh=true)` 重新预检。缓存不是远端权限证明。每阶段用 `openmontage_stage` 获取当前流程的完整技能与字段约束。
 - 制片：`openmontage_save` 按原生 schema 校验。错误稿只存项目内 `.film-drafts`，不覆盖正式产物。`openmontage_patch` 传上次 revision 和 changes；如 `[{"issue":1,"value":"measured"}]` 仅修正该次报告中同值同约束的错误，或用具体 JSON Pointer 逐处处理。遇到 conflict 先核对版本。只有真实审查通过后才用 `openmontage_checkpoint` 补充检查点。模型不得代签；确认由 Film 根据提交时的模式处理，不传 manual。
 - 编排：`openmontage_assemble` 原样拼接自主设计的块。复用重复结构时，source 的 `{{0}}`、`{{1}}` 由 rows 各行字符串**原样**填充，不做 HTML 转义，不直接插入外部文本。修改只传变动块与 revision。draft=true 暂存，最后关闭 draft；不接管已有手写文件。配音工具返回的 timing 为无间隔实测基准，不自动裁剪。
-- 审片：`openmontage_preview` 合并 lint、validate 与 1–24 个时间点的抽帧，证据保存在项目 artifacts 下。局部检查不能代替完整渲染、技术检测与成片审查。`openmontage_review` 可额外传入 focus 秒数数组，批量核对成片的 1–12 个细节。
+- 自由画面只复用配音：启用配音时，可在合成容器内放一个空块 `{"id":"voice","source":""}`，本批 `openmontage_assemble` 传 `voiceBlock:"voice"`。按已确认的脚本时窗引用本轮已核验的音频，不重录、不添加画面或字幕。无需初稿；不要和 `fromRough`、已有配音叠用，后续沿用该块。也可自行接入本地音轨；素材放在项目 `hyperframes/` 内，使用相对路径，不引用 `../assets/`。
+- 审片：`openmontage_preview` 和 `openmontage_render` 都先核对配音要求与可静态识别的素材。预览还会做 lint、validate 与 1–24 个时间点的抽帧；入口或已核对素材变化后需重新预览。静态检查不推断脚本动态生成的资源，不能代替成片的完整解码、听审或终审。`openmontage_review` 可额外传入 focus 秒数数组，批量核对成片的 1–12 个细节。
+- Film 动画解说项目已确认的内容变动后可以暂存，但旧检查点不再为新内容放行。误改可用当前 revision 恢复原批准字段；保留修订需要重新审查和确认。若当前流程不支持重开该阶段，请保留原项目与成片，停止交付，不删除或代签检查点。
 
 在 WSL 下用 Node 24 执行 `node tools/film-trace.mjs "$SESSION_FILE" --follow`，输入单个本地 JSONL 或 .jsonl.zstd 会话。只输出计时、调用计数、慢轮次和错误统计，不输出正文、路径或参数。模型耗时从 step/start 到 assistant/message，包含排队、网络与推理；没有新事件不等于死锁。去掉 --follow 可看一次快照。原始会话仅应在本机读取。
 
