@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {renderDraft} from '../plugins/film/dsh-film-engine/draft.js'
+import {draftPaths} from '../plugins/dsh-openmontage/draft-paths.js'
 
 const approval='f'.repeat(64)
 const failed=async()=>{throw Object.assign(Error('缺少图形运动'),{motionApproval:approval})}
@@ -34,6 +35,45 @@ test('partial retries retain exact visuals, not voice data, and replace by ID ac
   assert.equal(next.shots.length,1)
   assert.deepEqual(cfg,{})
   await assert.rejects(renderDraft(cfg,next,assert.fail),/版本/)
+})
+
+test('a rejected local path or layer edit keeps the previous board, not part of the failed batch',async()=>{
+  const cfg={},original=board(),retryRevision=await fail(cfg,original)
+  const saved=structuredClone(cfg.motionRetry),params={project:'sample',retryRevision}
+  const fixedA={...shot('a'),background:'#abcdef'}
+  const fixedB={...shot('b'),background:'#987654'}
+  let dispatched=0
+  const execute=args=>{
+    const checked=draftPaths(args)
+    dispatched++
+    return checked
+  }
+  for(const layers of [[{path:'M0 0L9999 0Z'}],Array(33).fill({use:'x'})]){
+    const shots=[fixedB,{...shot('a'),layers}]
+    await assert.rejects(renderDraft(cfg,{...params,shots},execute),err=>
+      err.message.includes('shots[1]')&&err.message.includes('retryRevision="'+retryRevision+'"'))
+    assert.deepEqual(cfg,{motionRetry:saved})
+  }
+  assert.equal(dispatched,0)
+  const result=await renderDraft(cfg,{...params,shots:[fixedA],tracks:{a:'fresh'}},execute)
+  assert.deepEqual(result,{...original,shots:[original.shots[0],fixedA,original.shots[2]],tracks:{a:'fresh'},motionApproval:approval})
+  assert.equal(dispatched,1)
+  assert.deepEqual(cfg,{})
+})
+
+test('a new full board, cancellation or a worker error cannot recover an older revision by message',async()=>{
+  const cfg={},bad={...shot('a'),layers:[{path:'M0 0L9999 0Z'}]}
+  await assert.rejects(renderDraft(cfg,{...board(),shots:[bad]},draftPaths),/坐标/)
+  assert.deepEqual(cfg,{})
+  for(const error of [Error('shots[0].layers[0].path 需要有效数字，坐标范围 ±8192'),Error('审批已变化'),new DOMException('取消','AbortError')]){
+    const retryRevision=await fail(cfg,board())
+    const edit={project:'sample',shots:[shot('a')],retryRevision}
+    await assert.rejects(renderDraft(cfg,edit,async()=>{throw error}),err=>err===error)
+    await assert.rejects(renderDraft(cfg,edit,assert.fail),/版本/)
+  }
+  await fail(cfg,board())
+  await assert.rejects(renderDraft(cfg,{...board(),shots:[bad]},draftPaths),/坐标/)
+  assert.deepEqual(cfg,{})
 })
 
 test('no cross-project or cross-turn edits, unknown IDs, duplicate replacements or symbol changes',async()=>{
