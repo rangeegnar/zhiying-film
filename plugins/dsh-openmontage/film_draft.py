@@ -12,6 +12,10 @@ from film_artifacts import read, checked, write
 SIZES = {'1920×1080': (1920, 1080), '1080×1920': (1080, 1920), '1920×1920': (1920, 1920)}
 
 
+class MissingMotion(ValueError):
+    """The complete board was received, but some shots lack visible motion."""
+
+
 def need(ok, message):
     if not ok:
         raise ValueError(message)
@@ -291,8 +295,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         positions = '、'.join(str(n) for n,_ in static)
         ids = json.dumps([name for _,name in static],ensure_ascii=False)
         detail = '，ID：'+ids if len(ids)<=800 else ''
-        raise ValueError('分镜顺序第 '+positions+' 镜缺少图形运动'+detail+
-                         '。无论文图时每镜至少一个非背景色、有面积的图形须移动；仅移动标注不算。')
+        raise MissingMotion('分镜顺序第 '+positions+' 镜缺少图形运动'+detail+
+                            '。无论文图时每镜至少一个非背景色、有面积的图形须移动；仅移动标注不算。')
 
     clips = []
     tracks = args.get('tracks') or {}
