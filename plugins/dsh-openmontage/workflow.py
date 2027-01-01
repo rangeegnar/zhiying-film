@@ -399,7 +399,7 @@ def draft(args,p):
     tmp=local(p/'renders'/('draft-'+uuid.uuid4().hex+'.mp4'),BASE)
     try:
         figures = film_draft.produce(p,sections,scenes,args,BIN/'ffmpeg',run,tmp)
-    except film_draft.MissingMotion as exc:
+    except film_draft.ShotDesignError as exc:
         # No encoder or archive has run. Only the Film turn owns the visual data.
         exc.motion_approval=fingerprint(sections,scenes)
         raise

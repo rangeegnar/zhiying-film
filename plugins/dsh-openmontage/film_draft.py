@@ -12,7 +12,11 @@ from film_artifacts import read, checked, write
 SIZES = {'1920×1080': (1920, 1080), '1080×1920': (1080, 1920), '1920×1920': (1920, 1920)}
 
 
-class MissingMotion(ValueError):
+class ShotDesignError(ValueError):
+    """Only local artwork failed, before any encoder or archive operation."""
+
+
+class MissingMotion(ShotDesignError):
     """The complete board was received, but some shots lack visible motion."""
 
 
@@ -254,10 +258,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     need(isinstance(symbols, dict) and len(symbols)<=64, '共享图形上限 64')
     library = {key:path_data(value) for key,value in symbols.items()}
     designs = {s['id']:s for s in shots}
-    static = []
-    for number,(name,a,b) in enumerate(timed(scenes,duration,continuous=True),1):
-        shot = designs.get(name)
-        need(shot, '缺少镜头：'+name)
+
+    def draw(shot,a,b):
         layers = shot.get('layers', [])
         paper = 'figure' in shot
         need(paper or not ('figureBox' in shot or 'figureCrop' in shot), 'figureBox / figureCrop 需要论文图 ID')
@@ -265,12 +267,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         # A label-only design has no geometry to fit. Include its position in
         # the same feedback as stationary shapes, rather than losing the ID.
         if not paper and not any('use' in layer or 'path' in layer for layer in layers):
-            static.append((number,name))
-            continue
+            return False
         bg = rgb(shot['background'])
-        # Hex case affects neither the background nor the visibility of motion.
-        # Keep authored spelling in the emitted ASS and editable SVG.
-        if not paper and bg.upper()!=rgb(shots[0]['background']).upper():
+        # Validate each background on its own shot. An invalid first color
+        # must not be reported as an error on every otherwise healthy shot.
+        if not paper and shot['background'].upper()!=str(shots[0]['background']).upper():
             emit(0,a,b,r'{\pos(0,0)\p1\c'+bg+'}'+f'm 0 0 l {w} 0 {w} {h} 0 {h}')
         motion = False
         framed = frame_layers(layers, library, w, h, shot.get('exact',False), on_figure=paper)
@@ -286,17 +287,28 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 need(type(size) is int and 18<=size<=220 and 0<len(label)<=80,'标注过长或字号超限')
                 body = r'\fs' + str(size) + '}' + label
             emit(i,a,b,'{'+move+r'\c'+color+body)
-        if not paper and not motion:
-            static.append((number,name))
+        return paper or motion
 
-    if static:
-        # List every failed scene before rendering. The worker limits errors to
-        # 1100 characters; keep timeline positions even for long authored IDs.
-        positions = '、'.join(str(n) for n,_ in static)
-        ids = json.dumps([name for _,name in static],ensure_ascii=False)
-        detail = '，ID：'+ids if len(ids)<=800 else ''
-        raise MissingMotion('分镜顺序第 '+positions+' 镜缺少图形运动'+detail+
-                            '。无论文图时每镜至少一个非背景色、有面积的图形须移动；仅移动标注不算。')
+    still = '缺少图形运动，无论文图时至少一个非背景色、有面积的图形须移动，仅移动标注不算'
+    issues, failed = {}, []
+    for number,(name,a,b) in enumerate(timed(scenes,duration,continuous=True),1):
+        shot = designs.get(name)
+        need(shot, '缺少镜头：'+name)
+        # Only collect errors in this shot's pure drawing step. The full set
+        # of IDs, shared symbols and approved timeline must remain valid.
+        try:
+            if draw(shot,a,b):
+                continue
+            reason = still
+        except ValueError as exc:
+            reason = str(exc)
+        issues.setdefault(reason,[]).append(str(number))
+        failed.append(name)
+    if issues:
+        message = '分镜顺序'+'；'.join('第 '+'、'.join(nums)+' 镜：'+reason for reason,nums in issues.items())
+        ids = '，ID：'+json.dumps(failed,ensure_ascii=False)
+        error = MissingMotion if len(issues)==1 and still in issues else ShotDesignError
+        raise error(message+(ids if len(message)+len(ids)<=1100 else ''))
 
     clips = []
     tracks = args.get('tracks') or {}

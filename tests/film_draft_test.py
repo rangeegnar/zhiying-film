@@ -159,6 +159,39 @@ class Draft(unittest.TestCase):
                 self.assertEqual(approved.call_count,3)
                 run.assert_not_called()
 
+    def test_bad_shot_designs_can_be_replaced_together_but_global_errors_cannot(self):
+        import os, tempfile
+        from unittest.mock import patch
+        from film_refine import fingerprint
+        sections,_,args = design()
+        scenes = [dict(id=f's{i}',start_seconds=i,end_seconds=i+1) for i in range(5)]
+        base = args['shots'][0]
+        layer = base['layers'][0]
+        good = [dict(base,id=s['id']) for s in reversed(scenes)]
+        broken = [dict(good[0],background='#aaa'),
+                  dict(good[1],layers=[dict(layer,move=[0,0,0])]),
+                  dict(good[2],layers=[dict(layer,move=[0]*4)]),
+                  good[3],dict(good[4],layers=[dict(layer,use='typo')])]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,FILM_ENGINE_ROOT=tmp):
+            import workflow
+            p = Path(tmp).resolve()/'projects/demo'
+            with patch.object(workflow,'BASE',p.parent), patch.object(workflow,'run') as run, \
+                    patch.object(draft,'approved',return_value=(sections,scenes)):
+                with self.assertRaises(ValueError) as caught:
+                    workflow.draft(dict(args,shots=broken),p)
+                e = caught.exception
+                self.assertEqual(getattr(e,'motion_approval',None),fingerprint(sections,scenes))
+                self.assertRegex(str(e),'共享图形.*缺少图形运动.*move.*颜色')
+                self.assertRegex(str(e),'s0.*s2.*s3.*s4')
+                self.assertNotIn('s1',str(e))
+                for bad in (dict(shots=broken[:-1]),dict(shots=broken[:-1]+[good[1]]),
+                            dict(shots=broken,symbols={'marker':'M0'}),
+                            dict(shots=good,needsAudio=True,tracks={})):
+                    with self.assertRaises(ValueError) as refused:
+                        workflow.draft(dict(args,**bad),p)
+                    self.assertFalse(hasattr(refused.exception,'motion_approval'))
+                run.assert_not_called()
+
     def test_all_motion_violations_are_reported_together_in_timeline_order(self):
         sections,_,args=design()
         base=args['shots'][0]
