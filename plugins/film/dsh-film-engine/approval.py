@@ -210,6 +210,9 @@ def advance(project, request):
         write(project / 'artifacts' / 'proposal_packet.json', data)
         result['revision'] = digest(data)
     if stage == 'compose':
+        # Bind playback to the approved snapshot, not the highest version or
+        # an editable report read later. Never export a host-specific prefix.
+        result['file'] = f"film-library/{project.name}/" + Path(docs['final_review']['output_path']).name
         result['action'] = '本地交付终审完成。报告成片路径，不上传或发布。'
     else:
         result['action'] = '已记录本次确认，继续下一阶段，保留全部检查与审片。'

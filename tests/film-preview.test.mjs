@@ -41,7 +41,7 @@ test('only the bound session sees newer, named work exports, never assets or tem
 })
 
 // Execute the real projection and watch loop, including its MP4 probe, in a mock DSH session.
-function board(t,win=false){
+function board(t,win=false,detail='QA'){
   const root=win?'C:/QA/studio':'/home/film/mon5'
   const native=s=>win?s.replaceAll('/','\\'):s
   const dir=root+'/projects/'+id,vault=root+'/film-library/'+id
@@ -53,7 +53,7 @@ function board(t,win=false){
     const row={type:'event',event:{seq:++seq,type,data,time:Date.now()}}
     rows.push(row);listener?.()
   }
-  send('command/done',{kind:'success',text:'视频制作 · '+id+' ｜ QA'})
+  send('command/done',{kind:'success',text:'视频制作 · '+id+' ｜ '+detail})
   send('turn/end',{reason:{kind:'completed'}})
   const eventSource={getSnapshot:()=>({entries:rows,change:{kind:'append',entries:rows.slice(-1)},hasMore:false}),
     subscribe:fn=>{listener=fn;return()=>{}}}
@@ -79,7 +79,8 @@ function board(t,win=false){
         }
       }}
     }}}
-  const window={dshDesktopBoot:{filmRoot:root},__ModuleLoader__:{load:({factory})=>{studio=factory(()=>({}))}}}
+  const createElement=(type,props,...children)=>({type,props,children})
+  const window={dshDesktopBoot:{filmRoot:root},__ModuleLoader__:{load:({factory})=>{studio=factory(()=>({createElement}))}}}
   const fetch=async url=>{
     const q=new URL(url,'https://fixture.invalid/').searchParams
     assert.deepEqual([q.get('source'),q.get('dir'),q.get('session')],['previews',id,sid])
@@ -90,7 +91,7 @@ function board(t,win=false){
     return {ok:true,json:async()=>({entries})}
   }
   const hook="  return {inject:['slots'"
-  vm.runInNewContext(code.replace(hook,'  return {connect,currentMovie,outputName}\n'+hook),
+  vm.runInNewContext(code.replace(hook,'  return {connect,currentMovie,outputName,MovieVersions,Steps}\n'+hook),
     {window,fetch,location:{protocol:'dsh-app:'},URLSearchParams,AbortController,Uint8Array,TextDecoder,
       setTimeout,clearTimeout,setInterval,clearInterval})
   const feed=studio.connect(ctx,sid,()=>true)
@@ -127,7 +128,8 @@ for(const win of [false,true])test('V2 → working V3 → protected V3, includin
   changed(dir+'/hyperframes')
   await wait(s=>s.preview?.key!==previous&&s.active===work,'same-name replacement must reload')
   files.delete(work);put(final);changed(vault)
-  await wait(s=>s.active===final&&s.items.length===3,'archive should supersede working preview')
+  await wait(s=>s.items.length===3,'archive not listed')
+  assert.equal(feed.snapshot().active,final,'first refresh must drop a vanished preview')
   assert.equal(studio.currentMovie(feed.snapshot()).name,'cut-v3.mp4')
   assert.equal(studio.outputName(id,native(final)),'cut-v3.mp4')
   assert.equal(studio.outputName(id,native(work)),'')
@@ -143,6 +145,54 @@ test('a pinned older version survives new arrivals and a cold start discovers a 
   put(vault+'/cut-v3.mp4');changed(vault)
   await wait(s=>s.items.length===3,'new version listed')
   assert.equal(feed.snapshot().active,v1)
+})
+
+for(const win of [false,true])test('compose follows the reviewed cut, not the newest cut or a mutable report ('+(win?'Windows':'POSIX')+')',async t=>{
+  const {dir,vault,feed,studio,put,changed,wait,send,native,files}=board(t,win,win?'人工确认':'全自动制作')
+  const file='film-library/'+id+'/cut-v2.mp4',newer='film-library/'+id+'/cut-v3.mp4'
+  const review=path=>put(dir+'/artifacts/final_review.json',Buffer.from(JSON.stringify({status:'pass',output_path:path})))
+  const tool=(name,callId,args,result,isError=false)=>{
+    send('tool/call',{name:'openmontage_'+name,callId,arguments:{project:id,...args}})
+    send('tool/result',{message:{toolCallId:callId,isError,content:[{type:'text',text:JSON.stringify(result)}]}})
+  }
+  const badges=()=>studio.MovieVersions({state:feed.snapshot(),feed}).children
+    .filter(v=>v?.children?.includes('V2 审片通过')||v?.children?.includes('V3 审片通过')).map(v=>v.props.title).join()
+  put(vault+'/cut-v3.mp4')
+  review(native(vault+'/cut-v2.mp4'))
+  await wait(s=>s.active===vault+'/cut-v3.mp4'&&s.docs.final_review,'missing latest cut')
+  send('turn/start')
+  const old={stage:'compose',status:'completed',written:true}
+  tool('checkpoint','orphan',{stage:'compose'},old)
+  assert.equal(feed.snapshot().finalApproved,false,'a legacy receipt alone cannot identify a cut')
+  tool('render','render',{}, {file:newer,technical_pass:true})
+  if(!win)tool('review','check',{mp4:'cut-v2.mp4'},{file,technical_pass:true})
+  const cp={stage:'compose',status:'completed',written:true,file}
+  for(const [key,bad] of Object.entries({waiting:{status:'awaiting_human'},error:{},unwritten:{written:false},
+      other:{file:'film-library/elsewhere/cut-v2.mp4'},rough:{file:'film-library/'+id+'/rough-v1.mp4'}})){
+    tool('checkpoint',key,{stage:'compose'},{...cp,...bad},key==='error')
+    assert.equal(feed.snapshot().finalApproved,false)
+    assert.equal(badges(),'')
+  }
+  // New receipts identify the cut even without the review event in the
+  // current window. Older ones need the technical result from this turn.
+  if(win)tool('save','ok',{artifact:'render_report'},{saved:true,checkpoint:cp})
+  else tool('checkpoint','ok',{stage:'compose'},old)
+  send('turn/end',{reason:{kind:'completed'}})
+  await wait(s=>s.active===vault+'/cut-v2.mp4','approved older cut was not selected')
+  review(native(vault+'/cut-v3.mp4'))
+  put(vault+'/cut-v4.mp4');changed(vault)
+  await wait(s=>s.items.length===4&&s.docs.final_review?.output_path===native(vault+'/cut-v3.mp4'),'refresh')
+  const s=feed.snapshot()
+  assert.equal(s.output,'cut-v2.mp4')
+  assert.equal(studio.currentMovie(s).path,s.active)
+  assert.equal(badges(),'cut-v2.mp4')
+  assert.equal(studio.Steps({state:s,feed}).children.at(-1).props.detail,'审片通过')
+  files.delete(s.active);changed(vault)
+  await wait(s=>s.items.length===3,'missing cut not noticed')
+  assert.equal(feed.snapshot().active,'','never silently substitute another cut')
+  assert.equal(badges(),'')
+  put(vault+'/cut-v2.mp4');changed(vault)
+  await wait(s=>s.active===vault+'/cut-v2.mp4','approved cut not rediscovered')
 })
 
 test('auto-follow does not interrupt playback of a protected version',async t=>{

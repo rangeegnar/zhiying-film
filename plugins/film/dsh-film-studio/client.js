@@ -80,6 +80,18 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     const archived='film-library/'+id+'/'+name
     return video(name)&&[relative,ROOT+'/'+relative,archived,ROOT+'/'+archived,name].includes(path)?name:''
   }
+  function archiveCut(id,path){
+    const name=outputName(id,path)
+    return /^cut-v[1-9]\d*\.mp4$/.test(name)&&['film-library/'+id+'/'+name,LIBRARY+'/'+id+'/'+name].includes(portable(path))?name:''
+  }
+  function delivered(s,item){
+    return s.finalApproved&&item?.name===s.output&&item?.path===LIBRARY+'/'+s.id+'/'+s.output
+  }
+  function preferredMovie(s,{items,preview}=s){
+    // Use this scan's preview, even when it has just disappeared. If a
+    // reviewed cut is missing, don't silently play a different archive.
+    return preview||(s.finalApproved?items.find(m=>delivered(s,m)):items[0])
+  }
   function toolArgs(d){
     try{return (typeof d.arguments==='string'?JSON.parse(d.arguments):d.arguments)||{}}catch{return {}}
   }
@@ -116,7 +128,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     return reason+'，第 '+(Number.isSafeInteger(data.retry)?data.retry:1)+' 次重试'
   }
   function roundState(start){
-    return {start,end:0,status:'running',awaiting:'',retryLabel:'',modelSince:0,steps:{},issues:[],checked:false,finalApproved:false,activity:[],tool:'',notice:'',output:'',checkedFor:''}
+    return {start,end:0,status:'running',awaiting:'',retryLabel:'',modelSince:0,steps:{},issues:[],checked:false,finalApproved:false,lastCut:'',activity:[],tool:'',notice:'',output:'',checkedFor:''}
   }
   // Projection from Session events. Never inspect user prompts, assistant chunks or internal traces.
   function connect(ctx,sid,isSelected){
@@ -166,7 +178,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         selectedJob=id;scanned=false;verifyLater=0;settleUntil=0;playing='';stale++;blobs.clear();docsCache.clear();unwatch()
         patch({items:[],audio:[],docs:{},active:'',preview:null,broken:false,started:false,hasSource:false,reading:true})
       }
-      patch({revision:0,output:'',checkedFor:'',tool:'',notice:'',activity:[],...job,versions:[...history.keys()].reverse(),projects:catalog(),pending:''})
+      patch({revision:0,output:'',checkedFor:'',finalApproved:false,tool:'',notice:'',activity:[],...job,versions:[...history.keys()].reverse(),projects:catalog(),pending:''})
       schedule(15)
     }
     const ongoing=()=>turnProject||[...history.keys()].at(-1)
@@ -315,7 +327,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         // Follow new output unless the viewer selected a version or is watching one.
         const pinned=available.find(v=>v.path===previous?.pinned)?.path
         const keep=available.find(v=>v.key===playing||v.path===state.active)
-        const latest=available[0]
+        const latest=preferredMovie(state,{items,preview})
         const follow=!keep||latest?.key!==previous?.latest
         const active=pinned||(keep&&(!follow||playing===keep.key)?keep.path:latest?.path)||''
         const started=!!entries?.some(e=>['project.json','.dsh-openmontage'].includes(e.name))
@@ -323,7 +335,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
         if(ended||rev!==stale)return
         const job=history.get(id)
         scanned=true
-        if(fresh&&job){
+        if(fresh&&job&&!job.finalApproved){
           if(job.output!==fresh.name){
             const current=job.checkedFor===fresh.name
             update(job,{output:fresh.name,checked:current&&job.checked,issues:current?job.issues:[],checkedFor:current?fresh.name:''})
@@ -423,6 +435,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           if(!/^openmontage_(?:prepare|draft|render|review|voice)$/.test(d.name))continue
           const op=d.name.slice(12)
           calls.set(d.callId,{op,id:job.id,name:outputName(job.id,args.mp4)})
+          if(op==='review'||op==='render')update(job,{lastCut:''})
           if(op==='draft'||op==='render'){
             const {render,review,present,...steps}=job.steps
             update(job,{output:'',checked:false,finalApproved:false,checkedFor:'',issues:[],steps})
@@ -439,10 +452,18 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
             try{data=JSON.parse(block.text);break}catch{}
           }
           if(call.op==='stageResult'){
+            if(m.isError)continue
             const cp=data?.checkpoint??data
             const stage=cp?.stage||call.stage
             if(cp?.status==='awaiting_human')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:str(cp.action,250)||'产物已保存，等待确认后继续。'})
-            else if(cp?.status==='completed')update(job,{awaiting:'',notice:'',...(stage==='compose'?{finalApproved:true}:{})})
+            else if(cp?.status==='completed'){
+              // Older checkpoints omitted file. Only use the same turn's
+              // successful technical result, never a guess from filenames.
+              const cut=cp.stage==='compose'&&cp.written===true&&
+                (cp.file===undefined?job.lastCut:archiveCut(job.id,cp.file))
+              update(job,{awaiting:'',notice:'',...(cut?{finalApproved:true,output:cut,
+                checked:job.lastCut===cut,checkedFor:job.lastCut===cut?cut:'',issues:[]}:{})})
+            }
             else if(cp?.status==='revision_required')update(job,{awaiting:stageTitles.get(stage)||'当前阶段',notice:'已保存修订，旧检查点不再匹配。需要复审。'})
             else if(cp?.reason&&cp?.written===false)update(job,{notice:'产物已保存，阶段检查未通过。'})
             else if(data?.draft&&data?.saved===false)update(job,{notice:'暂存为草稿，等待模型修正。'})
@@ -452,12 +473,13 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
           update(job,{tool:'',notice:m.isError?'工具执行未通过，等待后续处理。':data.blocked?'部分配音未完成。':''})
           if(!m.isError){
             const name=outputName(job.id,data?.file)||call.name
-            if(name&&(call.op==='draft'||call.op==='render'||call.op==='present')){
+            if(name&&!job.finalApproved&&(call.op==='draft'||call.op==='render'||call.op==='present')){
               if(job.checkedFor!==name)update(job,{checked:false,checkedFor:'',issues:[]})
               update(job,{output:name,notice:''})
             }
             if(call.op==='prepare')update(job,{pages:Number(data.paper?.pages)||job.pages})
             if(['draft','render','review'].includes(call.op)){
+              if(call.op!=='draft'&&data.technical_pass===true)update(job,{lastCut:archiveCut(job.id,data.file)})
               if(name&&(!job.output||job.output===name)){
                 update(job,{checkedFor:name,checked:data.technical_pass===true,issues:Array.isArray(data.issues)?data.issues.slice(0,8).map(v=>str(v,100)):[]})
               }
@@ -518,7 +540,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
                 const cp=raw.checkpoint??raw
                 if(cp.written!==undefined||raw.saved===false){
                   const {stage,status,written}=cp
-                  message.content.push({type:'text',text:JSON.stringify({stage,status,written,reason:!!cp.reason,saved:raw.saved,draft:raw.draft})})
+                  message.content.push({type:'text',text:JSON.stringify({stage,status,written,file:cp.file,reason:!!cp.reason,saved:raw.saved,draft:raw.draft})})
                   break
                 }
                 message.content.push({type:'text',text:JSON.stringify({file,technical_pass,paper:{pages:paper?.pages},
@@ -599,7 +621,8 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       if(!history.size&&firstSeen!==0){
         try{
           for(const j of JSON.parse(sessionStorage.getItem(storage)||'[]')){
-            if(validId(j?.id)&&typeof j.detail==='string')history.set(j.id,{...roundState(j.start),...j,activity:[],tool:''})
+            // Old cache entries can pair a different output with the approval flag.
+            if(validId(j?.id)&&typeof j.detail==='string')history.set(j.id,{...roundState(j.start),...j,activity:[],tool:'',finalApproved:false,lastCut:''})
           }
           const old=[...history.values()].at(-1)
           if(old){
@@ -627,7 +650,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
       select(path){
         if(!state.items.some(x=>x.path===path)&&state.preview?.path!==path)return
         const card=cards.get(selectedJob)
-        if(card)card.pinned=path===(state.preview||state.items[0])?.path?'':path
+        if(card)card.pinned=path===preferredMovie(state)?.path?'':path
         playing=''
         preferred=selectedJob
         patch({active:path})
@@ -704,6 +727,7 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
   function currentMovie(s){
     // A working file carries no archive identity, technical result or approval.
     if(s.preview)return
+    if(s.finalApproved)return preferredMovie(s)
     return s.output?s.items.find(x=>x.name===s.output):(!s.revision&&s.tool!=='render'?s.items[0]:undefined)
   }
   function Steps({state:s,feed}){
@@ -714,10 +738,11 @@ window.__ModuleLoader__.load({id:'dsh-film-studio',factory:require=>{
     const preview=arr=>arr.slice(0,60).map((a,n)=>h('div',{key:n,style:{marginBottom:10}},note([Number.isFinite(a?.start_seconds)?clock(a.start_seconds):n+1,str(a?.label||a?.id,50)].filter(Boolean).join('  ')),str(a?.text||a?.description,420)))
     const forMovie=hasMedia&&(report?.output_path?outputName(s.id,report.output_path)===current.name:!s.revision&&s.items.length===1)
     const needsFinal=productionModes.includes(s.detail?.split(' · ').at(-1))
-    const checked=hasMedia&&(needsFinal?!!s.finalApproved&&forMovie&&report?.status==='pass':(forMovie&&report?.status==='pass')||(s.checked&&(!s.checkedFor||s.checkedFor===current.name)))
+    const reviewed=delivered(s,current)||(!needsFinal&&forMovie&&report?.status==='pass')
+    const checked=hasMedia&&(reviewed||(!needsFinal&&s.checked&&(!s.checkedFor||s.checkedFor===current.name)))
     const issues=[...(hasMedia&&s.checkedFor===current.name?s.issues:[]),...(forMovie&&Array.isArray(report?.issues_found)?report.issues_found.map(a=>str(a?.description||a,180)).filter(Boolean):[])]
     const live=s.status==='running'
-    const review=['质量检查',checked||(!needsFinal&&issues.length),s.preview?'待归档和审片':checked?(forMovie&&report?.status==='pass'?'审片通过':'技术检查通过'):issues.length?'请核对':s.checked?'技术检查通过，待终审':'',issues.join('\n'),'review']
+    const review=['质量检查',checked||(!needsFinal&&issues.length),s.preview?'待归档和审片':checked?(reviewed?'审片通过':'技术检查通过'):issues.length?'请核对':s.checked?'技术检查通过，待终审':'',issues.join('\n'),'review']
     const rendering=['视频渲染',hasMedia,s.preview?'仅工作预览':hasMedia?s.items.length+' 个版本':'',null,'render']
     const rows=s.revision?[
       ['接收修改',true,'第 '+s.revision+' 轮修改'],
@@ -1188,12 +1213,13 @@ function filmTextChoice(value,preference){
     if(!s.items.length&&!s.preview)return null
     const numbered=s.items.map(m=>versionOf(m.name)[1])
     const unique=new Set(numbered).size===numbered.length
+    const legacy=!s.finalApproved&&!productionModes.includes(s.detail?.split(' · ').at(-1))
     return h('div',{'aria-label':'当前项目的成片版本',style:style.row},
       s.preview?h(Pill,{key:s.preview.key,title:s.preview.name,active:item===s.preview,
         onClick:()=>feed.select(s.preview.path)},'工作预览'):null,
       s.items.length?note(s.items[0].path.startsWith(LIBRARY+'/')?'只读版本':'历史版本'):null,
       ...s.items.map((m,i)=>h(Pill,{key:m.key,title:m.name,active:m===item,
-        onClick:()=>feed.select(m.path)},'V'+(unique?numbered[i]:s.items.length-i)+(/^rough-v/.test(m.name)?' 初稿':s.docs.final_review?.status==='pass'&&outputName(s.id,s.docs.final_review.output_path)===m.name?' 审片通过':''))))
+        onClick:()=>feed.select(m.path)},'V'+(unique?numbered[i]:s.items.length-i)+(/^rough-v/.test(m.name)?' 初稿':delivered(s,m)||legacy&&s.docs.final_review?.status==='pass'&&outputName(s.id,s.docs.final_review.output_path)===m.name?' 审片通过':''))))
   }
   function Board({feed}){
     R.useEffect(()=>{feed.openLibrary()},[feed])
@@ -1237,7 +1263,7 @@ function filmTextChoice(value,preference){
           !s.reading&&!s.broken&&!live&&!item&&s.output?note('未找到可播放的成片，请刷新成片库。'):null,
           h(MovieVersions,{feed,state:s,item}),
           item?.name.startsWith('rough-v')?note(live?'动态初稿已可播放，精修期间仍可查看。':'动态初稿 · 未完成终审'):null,
-          item&&(s.preview||s.items[0])!==item?note('新版已就绪，当前播放保持不变。'):null,
+          item&&item!==preferredMovie(s)?note(s.finalApproved&&!s.preview?'终审版本为 '+s.output+'，当前播放保持不变。':'新版已就绪，当前播放保持不变。'):null,
           item?h(Asset,{feed,key:item.key,item}):null,
           h('div',{style:style.grid},h('strong',{style:{fontWeight:500}},'制作过程'),h(Steps,{key:s.id+':'+s.start,feed,state:s}),log?h(Step,{title:'工具记录',status:live&&current?'ongoing':'idle',detail:lastActivity?.name,body:log}):null),
           note(item?item.path.slice(ROOT.length+1,-item.name.length):'projects/'+s.id+'/renders/'),
