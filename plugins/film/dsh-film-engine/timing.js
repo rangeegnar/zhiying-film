@@ -1,9 +1,12 @@
 export const voiceBatchSize=24
 export const voiceBatchRule=`每次最多 ${voiceBatchSize} 段，超出时按脚本顺序分批串行提交；全部段落核验后再进分镜。`
 
-// film_draft uses ceil(seconds*100) for each track, not for their sum.
-// Keep measured seconds intact; reserve whole ticks only for script planning.
-const requiredMs=seconds=>Math.ceil(seconds*100)*10
+// Match film_draft: 4.44 * 100 can exceed 444 in binary. Compare the
+// boundary in seconds so only an actual overrun needs the next tick.
+function requiredMs(seconds){
+  const ticks=Math.floor(seconds*100)
+  return (ticks/100<seconds?ticks+1:ticks)*10
+}
 
 export function voiceTiming(segments, target, onGrid=false){
   if(!segments.length || segments.some(s=>!Number.isFinite(s.seconds)||s.seconds<=0))return {}

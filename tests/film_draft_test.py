@@ -542,6 +542,20 @@ class Draft(unittest.TestCase):
         self.assertEqual(audio,[(0,'verified.mp3')])
         self.assertIn('0:00:03.20,Subs',text)
 
+    def test_exact_centisecond_voice_fit_is_shared_with_refinement(self):
+        from film_refine import build
+        sections,scenes,args=design()
+        sections[0]['start_seconds']=0.56
+        track=dict(text=sections[0]['text'],file='verified.mp3')
+        args.update(needsAudio=True,tracks={'speech':track})
+        for plan in (draft.instructions,build):
+            with self.subTest(plan=plan.__name__):
+                track['seconds']=4.44
+                self.assertEqual(plan(sections,scenes,args)[1],[(56,'verified.mp3')])
+                track['seconds']=4.441
+                with self.assertRaisesRegex(ValueError,'配音超出'):
+                    plan(sections,scenes,args)
+
     def test_mix_clocks_the_final_samples_after_delays_and_padding(self):
         import tempfile
         from unittest.mock import Mock

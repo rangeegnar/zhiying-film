@@ -58,6 +58,22 @@ test('approved narration cues reserve whole centiseconds without changing measur
   assert.equal(cfg.voiceSlots[1].startMs,1500)
 })
 
+test('exact centisecond tracks fit a full minute but a real extra millisecond does not',()=>{
+  const durations=[4440,7920,7920,7920,7920,7920,7920,8040]
+  const segments=durations.map((ms,i)=>({id:'s'+i,seconds:ms/1000}))
+  let endMs=0
+  const slots=segments.map(({id},i)=>{
+    const startMs=endMs
+    endMs+=durations[i]
+    return {id,startMs,endMs}
+  })
+  assert.equal(voiceTiming(segments,60,true).timing.remainingMs,0)
+  assert.deepEqual(slotReport(segments,slots).slotCheck.conflicts,[])
+  segments[0].seconds=4.441
+  assert.equal(voiceTiming(segments,60,true).timing.remainingMs,-10)
+  assert.equal(slotReport(segments,slots).slotCheck.conflicts[0].overMs,10)
+})
+
 test('voice batches never report a partial timeline as the whole script',async()=>{
   const slots=Array.from({length:25},(_,i)=>({id:'v'+i,text:'fixture',startMs:i*2000,endMs:i*2000+2000}))
   const cfg={voiceSlots:slots,pipeline:'animated-explainer',duration:50,scriptStamp:'current'}
