@@ -1055,11 +1055,19 @@ function filmTextChoice(value,preference){
     const snapshot=useNative(mirror),view=snapshot.view
     const selection=useNative(directory.store)
     const [failure,warn]=R.useState(false)
-    const refresh=R.useCallback(()=>{
+    const load=R.useCallback(force=>{
       warn(false)
-      Promise.all([mirror.ensure({refresh:true}),registry.refreshCatalog()]).catch(()=>warn(true))
+      // DSH keeps both stores live across settings changes and reconnects.
+      // Reuse ready or pending reads on mount; invalidating disables submission.
+      const {status,value}=registry.catalogState.getSnapshot()
+      const retry=status==='error'||(status==='ready'&&value?.failures?.length)
+      Promise.all([
+        mirror.ensure({refresh:force||!!mirror.getSnapshot().error}),
+        force||retry?registry.refreshCatalog():registry.readCatalog()
+      ]).catch(()=>warn(true))
     },[])
-    R.useEffect(refresh,[directory,refresh])
+    R.useEffect(()=>load(false),[directory,load])
+    const refresh=()=>load(true)
     const {texts,speech:models}=joinModels(selection.groups,configured(view),savedModels(view))
     const entries=texts.map(e=>({...e,id:modelKey(e.provider,e.model)}))
     const {values:v,valid:validHeader,findFigures}=read(draft.draft)
