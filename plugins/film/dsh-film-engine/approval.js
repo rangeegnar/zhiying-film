@@ -95,6 +95,7 @@ export async function resolveGate(ctx,cfg,exec,cp,review,invoke=worker){
   modeRule(cfg.mode)
   if(cfg.stopped||cfg.waiting||!cfg.prepared||!Object.hasOwn(labels,stage))throw Error('当前项目不能确认此阶段')
   const request={stage,review,movie:cfg.movie}
+  if(stage==='scene_plan'&&cfg.pipeline==='animated-explainer')request.duration=cfg.duration
   if(stage==='scene_plan'&&cfg.paperRefs)request.paperRefs=cfg.paperRefs
   if(stage==='script'&&cfg.voice)request.voice=true
   if(stage==='scene_plan'&&cfg.voice&&cfg.pipeline==='animated-explainer'){

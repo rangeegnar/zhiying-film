@@ -129,15 +129,25 @@ class FilmApproval(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '脚本检查点'):
                     self.call(mode, 'inspect' if mode=='manual' else 'auto', stage, scriptStamp=receipt['scriptStamp'])
                 kw['scriptStamp'] = self.a.digest((self.p/'checkpoint_script.json').read_bytes())
+                # The native sample covers 10 seconds. A longer target is valid
+                # for free composition but cannot use the quick draft path.
+                kw['duration'] = 11 if mode == 'manual' else 10
                 kw['paperRefs'] = {'Table 2':dict(id='f1-'+'a'*16+'-03',page=2,mentions=[])}
             receipt = self.complete(mode, stage, **kw)
             if stage == 'scene_plan':
+                self.assertEqual(receipt.get('draftTimingMismatch', False), mode == 'manual')
+                self.assertEqual('shot.figure' in receipt['action'], mode == 'auto')
+                if mode == 'manual':
+                    self.assertIn('openmontage_draft', receipt['action'])
+                    self.assertIn('完整初稿', receipt['action'])
+                self.assertNotIn('draftTimingMismatch', (self.p/'checkpoint_scene_plan.json').read_text())
                 self.assertEqual(receipt['paperSources'],[
                     dict(source='Table 2',page=2,figure='f1-'+'a'*16+'-03',shots=[1])])
                 self.assertNotIn('paperSources',(self.p/'checkpoint_scene_plan.json').read_text())
             else:
                 self.assertNotIn('paperSources',receipt)
             if stage == 'script':
+                self.assertIn('openmontage_draft', receipt['next_stage']['draft_hint'])
                 self.revise_before_scenes(mode, receipt)
         edits = dict(self.sample('edit_decisions'), render_runtime='remotion')
         self.assertEqual(self.save('edit_decisions', edits)['checkpoint']['status'], 'completed')

@@ -113,17 +113,18 @@ test('source hints do not mix papers or retain an unavailable index',()=>{
   rememberPaper(cfg,paper)
   assert.equal(cfg.paperRefs,undefined)
 })
-test('only the scene gate gets references from the current prepared paper, never model fields',async()=>{
+test('only the scene gate gets the submitted duration and prepared references, never model fields',async()=>{
   const refs={'Table 1':{id:'f1-aaaaaaaaaaaaaaaa-01',page:2,mentions:[]}}
-  const cfg={mode:'全自动制作',id:'qa',prepared:true,pipeline:'animated-explainer'}
+  const cfg={mode:'全自动制作',id:'qa',prepared:true,pipeline:'animated-explainer',duration:60}
   for(const [stage,paperRefs] of [['scene_plan',undefined],['scene_plan',refs],['assets',refs]]){
     let request
     const cp=await resolveGate({},{...cfg,paperRefs},{signal:AbortSignal.timeout(2000)},
-      {stage,paperRefs:{bad:true}},'QA',async(_,req)=>{
+      {stage,paperRefs:{bad:true},duration:99},'QA',async(_,req)=>{
         request=req
         return {stage,status:'completed'}
       })
     assert.equal(cp.status,'completed')
+    assert.equal(request.duration,stage==='scene_plan'?60:undefined)
     assert.deepEqual(request.paperRefs,stage==='scene_plan'?paperRefs:undefined)
   }
 })

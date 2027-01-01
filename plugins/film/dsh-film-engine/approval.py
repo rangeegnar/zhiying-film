@@ -214,14 +214,33 @@ def advance(project, request):
     else:
         result['action'] = '已记录本次确认，继续下一阶段，保留全部检查与审片。'
         try:
+            # Only the quick animatic needs contiguous shots. Use its exact
+            # check as advice, never as a new approval gate or a timing edit.
+            duration = request.get('duration')
+            if flow == 'animated-explainer' and stage == 'scene_plan' and type(duration) is int:
+                from film_draft import timed
+                try:
+                    list(timed(docs['scene_plan']['scenes'], duration, continuous=True))
+                except (ValueError, OverflowError):
+                    result['draftTimingMismatch'] = True
+                    result['action'] += ('已确认的分镜时序不适用 openmontage_draft，不要为预演改写已确认的分镜。'
+                                         '按原定引擎先出完整初稿，再精修和审片。')
             result['next_stage'] = stagekit.next_packet(ROOT, project, manifest)
+            if flow == 'animated-explainer' and (result['next_stage'] or {}).get('name') == 'scene_plan':
+                result['next_stage']['draft_hint'] = ('若计划使用 openmontage_draft，提交前核对 1–64 镜编号唯一，'
+                                                      '各镜按厘秒从 0 连续覆盖目标片长，不重叠、不留缺口。')
+                # Private voiceSlots are stripped by the caller, not part of the model's packet.
+                stagekit.fit_packet(result['next_stage'])
             if stage == 'scene_plan' and request.get('paperRefs'):
                 sources = scene_sources(docs['scene_plan'].get('scenes'), request['paperRefs'])
                 if sources:
                     result['paperSources'] = sources
-                    result['action'] += ('paperSources 按已确认的分镜顺序列出图表候选（shots 从 1 起）。'
-                        '核对来源和可读性，适合时优先把 figure 填到对应的 shot.figure，按需标注或裁切；'
-                        '同一来源不必重复展示，重绘更清楚时可不用。')
+                    result['action'] += 'paperSources 按已确认的分镜顺序列出图表候选（shots 从 1 起）。'
+                    if result.get('draftTimingMismatch'):
+                        result['action'] += '核对来源和可读性。'
+                    else:
+                        result['action'] += ('核对来源和可读性，适合时优先把 figure 填到对应的 shot.figure，按需标注或裁切；'
+                                             '同一来源不必重复展示，重绘更清楚时可不用。')
                     stagekit.fit_packet(result['next_stage'], result)
         except Exception:
             result['action'] += '请用 openmontage_stage 读取下一阶段。'
