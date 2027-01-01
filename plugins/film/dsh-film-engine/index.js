@@ -1,4 +1,4 @@
-import {rememberGuide,reuseGuide} from './guides.js'
+import {rememberGuide,rememberScriptHandoff,reuseGuide} from './guides.js'
 import {renderDraft} from './draft.js'
 import {speak,voiceTool} from './cloud.js'
 import {modeRule,initialize,requireReceipts,recordReceipt,resolveGate,filmGuard,scriptRevision,rememberPaper} from './approval.js'
@@ -60,6 +60,7 @@ export function apply(ctx){
   ctx.on('tools/result',(exec,result)=>{
     const cfg=live.get(exec.agent)
     if(cfg&&exec.name==='read')rememberGuide(cfg.guideReads,result)
+    else if(cfg)rememberScriptHandoff(cfg.guideReads,engineRoot,exec,result)
     if(cfg?.sheet&&exec.name==='read_image'&&!result.isError&&result.value?.path===cfg.sheet)cfg.viewed=true
   })
   collect({tools:{register(tool){

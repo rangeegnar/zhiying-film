@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {rememberGuide,reuseGuide} from '../plugins/film/dsh-film-engine/guides.js'
+import {rememberGuide,rememberScriptHandoff,reuseGuide} from '../plugins/film/dsh-film-engine/guides.js'
 import {voiceTiming,slotReport,draftTracks,measureVoice,requireVoiceFit} from '../plugins/film/dsh-film-engine/timing.js'
 import {profile} from '../tools/film-trace.mjs'
 import {filmTextChoice} from '../plugins/film/dsh-film-command/saved.js'
@@ -220,4 +220,41 @@ test('automatic handoff reuses only the exact director text delivered this turn'
   assert.deepEqual(handoff(fresh()),packet)
   reads.clear()
   assert.deepEqual(handoff(reads),packet)
+})
+
+test('script revisions only reuse an intact scene guide, never the previous approval or contract',()=>{
+  const root='/engine',skill='skills/scenes.md',path=join(root,skill)
+  const stage={name:'scene_plan',skill,guide:'Check axes.\n',contracts:{scene_plan:{version:1}}}
+  const cp={stage:'script',status:'completed',written:true,next_stage:stage}
+  const save={saved:true,checkpoint:cp}
+  const show=value=>({value,content:[{type:'text',text:JSON.stringify(value)}]})
+  const repeat=(op,result,updated={},parent)=>{
+    const reads=new Map([[path,null]])
+    rememberScriptHandoff(reads,root,{name:'openmontage_'+op,parent},result)
+    const next={...stage,...updated}
+    reuseGuide(reads,root,next)
+    return next
+  }
+  for(const [op,value] of [['save',save],['patch',save],['checkpoint',cp]]){
+    const changed={contracts:{scene_plan:{version:2}},required_fields:['new requirement']}
+    assert.deepEqual(repeat(op,show(value),changed),{name:stage.name,skill,...changed,guide_loaded:true})
+    assert.equal(repeat(op,show(value),{guide:'New rules.'}).guide,'New rules.')
+    assert.deepEqual(repeat(op,show(value),{},{token:Symbol()}),stage)
+  }
+  for(const result of [
+    {...show(save),isError:true},{...show(save),content:[{type:'text',text:'truncated'}]},
+    {...show(save),content:[...show(save).content,{type:'text',text:'partial'}]},
+    {...show(save),content:show(cp).content},show({...save,saved:false}),
+    ...[{written:false},{status:'awaiting_human'},{stage:'proposal'},
+        {next_stage:{...stage,skill:'skills/other.md'}},{next_stage:{...stage,name:'edit'}}]
+      .map(change=>show({...save,checkpoint:{...cp,...change}}))
+  ])assert.deepEqual(repeat('save',result),stage)
+  assert.deepEqual(repeat('stage',show(save)),stage)
+  const reads=new Map([[path,null]])
+  rememberScriptHandoff(reads,root,{name:'openmontage_save'},show(save))
+  assert.match(reads.get(path),/^[a-f0-9]{64}$/)
+  reads.clear()
+  const fresh={...stage}
+  reuseGuide(reads,root,fresh)
+  assert.deepEqual(fresh,stage)
 })
