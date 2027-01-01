@@ -46,7 +46,7 @@ ${paper}柱长等表示数值时应与数据比例一致，终审对照来源核
 3. 每阶段按指南完成创作及自审，用精简中文填全规定字段，避免把长段落在各字段重复。先逐项核对 required_fields（[] 表示每个元素都必须具备），按 save_order 先保存辅助产物（提案先单独保存创作 decision_log，不重复写授权；proposal_packet.approval 一律只传 status=pending），主产物用 openmontage_save(project,artifact,data,review) 同步校验、保存、记录检查点。review 给出用户可读的实际成果和审查结论，不传 manual。不要用 Python 拼 JSON 或重复查询 schema。saved=false 时按 revision 用 openmontage_patch 只修出错字段。检查点单独失败只用 openmontage_checkpoint 补检查点。
 4. ${audio}
 5. script 和 scene_plan 均确认且允许预演后，沿用已核验的配音（仅启用时），用 openmontage_draft 首次提交所有镜头。镜头画面检查返回 retryRevision 时，优先传该版本和需改镜头的完整 shots，省略 symbols，不重写其他镜头。${findFigures===true?'可自由混用原创矢量、图形运动、短标注和已核对的论文图；无需为复用率牺牲表达。shot.figure 只填候选 ID，可选 figureBox；其上 layers 用画幅绝对坐标。无图时':''}用 symbols、use 或 path 绘制有意义的动态画面，不能只做文字卡。底部留 15% 给自动字幕，不重发脚本和时码。若不适合快速预演，用原定引擎先出可看版本。初稿技术检查通过即展示并说明是初稿。
-6. 保留初稿，按原定运行时精修。使用 HyperFrames 时仅首次 openmontage_assemble 可传 fromRough=初稿实际文件名，保留时轴、字幕和音轨。按已确认分镜的顺序从 1 编号：不传则复用；detailN 叠加 SVG；rebuildN 重构该镜全部画面（含背景的 SVG 内部片段，不含旧图层）。二者互斥，可全部重构。长编排按镜分批，draft=true 暂存，续编只传上次返回的 revision 和变动块，最后一批省略 draft。look 为 CSS，motion 用全局 tl 添加 GSAP 动画（#s1 为首镜）。不适合继承时直接自由分块编排。figureIds 可引入新图，按 ID.png 引用。重视主体细节、层次与衔接，不能仅换色。改动已确认内容须先走修订确认。
+6. 保留初稿，按原定运行时精修。使用 HyperFrames 时仅首次 openmontage_assemble 可传 fromRough=初稿实际文件名，保留时轴、字幕和音轨。按已确认分镜的顺序从 1 编号：不传则复用；detailN 叠加 SVG；rebuildN 重构该镜全部画面（含背景的 SVG 内部片段，不含旧图层）。二者互斥，可全部重构。长编排按镜分批，draft=true 暂存，续编只传上次返回的 revision 和变动块，最后一批省略 draft。look 为 CSS，motion 用全局 tl 添加 GSAP 动画（#s1 为首镜）。不适合继承时直接自由分块编排，素材放在 hyperframes/ 内，不能引用 ../assets/。${voice?'自由画面可只复用声音：在合成容器内放空块 {"id":"voice","source":""}，本批传 voiceBlock="voice"，不再另接配音。也可显式接入自备音轨。':''}figureIds 可引入新图，按 ID.png 引用。重视主体细节、层次与衔接，不能仅换色。改动已确认内容须先走修订确认。
 7. HyperFrames 编排完成后用 openmontage_preview 一次做 lint、validate 和多时点抽帧。同轮读齐拼图，核对所有告警、字幕、遮挡、运动与转场，局部问题看项目内对应原帧。跨工具要读的证据保存在项目 artifacts/ 内，不放 /tmp。只复查改动段和相邻转场，公共样式或全局时间轴有变化需全片复查。预览通过后用 openmontage_render；其他引擎输出到项目 renders/ 后用 openmontage_review。核对时长、尺寸、帧率和音轨，查看成片抽帧；需要额外细看时用 openmontage_review 的 focus 一次传入关键秒数，不手写多轮抽帧命令。检查黑帧、裁切、文字可读性和转场。发现问题先修相关镜头，再复核，不重做无关阶段。
 
 8. 成片通过技术检查后必须用 read_image 审阅实际抽帧，完成视觉、音频、字幕和承诺核验。保存 final_review，再保存 render_report 并附 review，路径用工具实际 file。compose 检查点完成才交付本地文件，不进入对外发布。
@@ -90,12 +90,24 @@ export function apply(ctx){
         if(!cfg.voice)throw new Error('本次配音未启用。')
         return measureVoice(cfg,params,exec.signal,speak)
       }
-      if(op==='preview')params.duration=cfg.duration
+      if(op==='assemble'&&args.voiceBlock!==undefined){
+        if(!cfg.voice||cfg.pipeline!=='animated-explainer'||args.fromRough)
+          throw Error('voiceBlock 仅用于已启用配音的自由编排，不与 fromRough 同用。')
+        params.tracks=draftTracks(cfg)
+        params.duration=cfg.duration
+        params.needsAudio=true
+      }
       if(op==='draft')params.tracks=draftTracks(cfg)
-      if(['render','review','draft'].includes(op)){
+      if(['preview','render','review','draft'].includes(op)){
         params.needsAudio=!!cfg.voice
         params.duration=cfg.duration
         params.format=cfg.format
+      }
+      if(op==='preview'||op==='render'){
+        // Only Film's measured bytes can identify a managed cache name.
+        delete params.voiceHashes
+        if(cfg.voice&&cfg.pipeline==='animated-explainer')
+          params.voiceHashes=Object.fromEntries(Object.values(cfg.tracks||{}).map(t=>[t.file.split('/').at(-1),t.sha256]))
       }
       if(op==='render'||op==='review'){cfg.movie=null;cfg.sheet=null;cfg.viewed=false}
       const execute=full=>tool.execute(full,exec)
@@ -161,6 +173,10 @@ export function apply(ctx){
     const stageTool=['save','patch','checkpoint'].includes(op)
     const description=op==='checkpoint'?'校验已保存的阶段产物并记录检查点（研究至合成终审），审批由 Film 管理。禁止代签或跳阶段。':tool.description+guide
     let parameters=tool.parameters
+    if(op==='assemble'){
+      parameters={...parameters,properties:{...parameters.properties,
+        voiceBlock:{type:'string',description:'自由编排可选。指定本批空块的 id（如 voice），放在合成容器内。仅填入本轮已核验配音，按已确认的脚本时窗排布，不生成画面。不与 fromRough 或已有配音叠用，续编无需再传。'}}}
+    }
     if(op==='draft'){
       const retryRevision={type:'string',description:'仅在镜头画面检查失败返回此版本时传。shots 只传需要替换的完整镜头（原 ID），不传 symbols。其余情况提交全片。'}
       parameters={...parameters,properties:{...parameters.properties,retryRevision}}

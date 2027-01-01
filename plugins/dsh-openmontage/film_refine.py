@@ -88,10 +88,7 @@ text-align:center;font-size:{54 if w>1200 else 42}px;font-weight:600;z-index:20}
             subs.append(f'<div class="sub clip" id="sub{len(subs)}" data-start="{seconds(a):.3f}" '
                         f'data-duration="{seconds(b)-seconds(a):.3f}" data-track-index="2">{escape(text)}</div>')
     out['captions']='\n'.join(subs)+'\n'
-    out['voice']=''.join(
-        f'<audio id="vo{i}" src="{Path(file).name}" data-start="{t/100:.3f}" '
-        f'data-duration="{args["tracks"][sections[i]["id"]]["seconds"]:.3f}" data-track-index="3"></audio>\n'
-        for i,(t,file) in enumerate(clips))
+    out['voice']=voice_markup(sections,args,clips)
     out['timeline']="""<script>
 window.__timelines=window.__timelines||{};
 const tl=gsap.timeline({paused:true});
@@ -107,6 +104,13 @@ for(const clip of document.querySelectorAll('.clip')){
     out['motion']=''
     out['footer']="\nwindow.__timelines.root=tl;</script></div></body></html>"
     return out, clips
+
+
+def voice_markup(sections,args,clips):
+    return ''.join(
+        f'<audio id="vo{i}" src="{Path(file).name}" data-start="{t/100:.3f}" '
+        f'data-duration="{args["tracks"][sections[i]["id"]]["seconds"]:.3f}" data-track-index="3"></audio>\n'
+        for i,(t,file) in enumerate(clips))
 
 
 def motion_binding(item, motion):
@@ -181,27 +185,47 @@ def install(project,request,args,sections,scenes,bin_dir):
     candidates=[p/'dist/vendor/npm' for p in cli.parents if p.name=='hyperframes']
     vendors=sorted(p for base in candidates for p in base.glob('gsap@*/dist/gsap.min.js'))
     need(vendors,'未发现本地 HyperFrames 依赖，请使用常规编排')
-    def copy_once(src, target):
-        checked(target)
-        data=src.read_bytes()
-        if target.exists():
-            need(target.read_bytes()==data,'编排中存在同名不同内容的素材，保留原件')
-        else:
-            from workflow import output
-            output(target,data)
-    copy_once(vendors[-1],dest/'gsap.min.js')
-    audio_hashes={}
-    for _,filename in clips:
-        source=checked(project/'assets/audio'/Path(filename).name)
-        need(re.fullmatch(r'cloud-[a-f0-9]{28}\.mp3',source.name),'非法配音素材')
-        if source.name in audio_hashes:
-            continue
-        need(hashlib.sha256(source.read_bytes()).hexdigest()==args['audioHashes'][source.name],
-             '已确认的音频发生变化')
-        copy_once(source,dest/source.name)
-        audio_hashes[source.name]=args['audioHashes'][source.name]
+    copy_once(vendors[-1].read_bytes(),dest/'gsap.min.js')
+    audio_hashes=stage_voice(project,clips,args['audioHashes']) if clips else {}
     result=assemble(project,dict(blocks=[changed.get(k,dict(id=k,source=v)) for k,v in parts.items()],
                                  figureIds=request.get('figureIds',[]),draft=request.get('draft') is True),
                     inherited=figures,rough_frames=frames,audio_hashes=audio_hashes)
     return dict(result,base=name,editable=list(parts),changed=sorted(changed),rebuilt=sorted(rebuild),
                 next_step='续编不再传 fromRough。只传当前 revision 和变动块；可逐镜用 draft=true 暂存，最后一批去掉 draft。')
+
+
+def copy_once(data, target):
+    if checked(target).exists():
+        need(target.is_file() and target.stat().st_size==len(data) and target.read_bytes()==data,
+             '编排中存在同名不同内容的素材，保留原件')
+    else:
+        from workflow import output
+        output(target,data)
+
+
+def stage_voice(project,clips,hashes):
+    pins={}
+    for _,filename in clips:
+        source=checked(project/'assets/audio'/Path(filename).name)
+        need(re.fullmatch(r'cloud-[a-f0-9]{28}\.mp3',source.name),'非法配音素材')
+        if source.name in pins:
+            continue
+        need(source.is_file() and 0 < source.stat().st_size <= 16*1024*1024,'本项目配音缺失或大小异常')
+        data=source.read_bytes()
+        need(hashlib.sha256(data).hexdigest()==hashes.get(source.name),'已确认的音频发生变化')
+        copy_once(data,project/'hyperframes'/source.name)
+        pins[source.name]=hashes[source.name]
+    return pins
+
+
+def voice_block(project,args):
+    from film_draft import approved, voice_windows
+    need(args.get('needsAudio') is True and not args.get('fromRough'),'请使用本轮已确认的配音')
+    sections,_=approved(project)
+    clips,hashes=[],{}
+    for _,start,_,track in voice_windows(sections,args):
+        name=Path(track['file']).name
+        need(track['file']==f'projects/{project.name}/assets/audio/{name}','仅允许本项目缓存配音')
+        clips.append((start,track['file']))
+        hashes[name]=track.get('sha256')
+    return voice_markup(sections,args,clips),stage_voice(project,clips,hashes)

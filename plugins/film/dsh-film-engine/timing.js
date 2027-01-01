@@ -107,6 +107,7 @@ export async function measureVoice(cfg,params,signal,speak){
     for(const [i,seg] of out.segments.entries()){
       delete cfg.tracks[seg.id]
       if(seg.file)cfg.tracks[seg.id]={...seg,text:params.segments[i].text.trim()}
+      delete seg.sha256 // keep the take fingerprint in the live turn, not the director's prompt
     }
     if(!slots)return {...out,...slotReport(out.segments,cfg.windows)}
     const {measured,pending}=verifiedTracks(cfg)
