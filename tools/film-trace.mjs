@@ -110,7 +110,11 @@ export function profile(rows,now=Date.now()){
       if(failedStage)t.stageErrors++
       if(validation)t.validation++
       if(validation||failedStage||msg.isError||text.includes('Traceback (most recent call last):'))t.errors++
-      if(call?.ids.delete(msg.toolCallId)&&!call.ids.size){
+      if(!call?.ids.delete(msg.toolCallId)){
+        // A missing call may have edited the project or overlapped a pending publication.
+        if(preview)preview={project:preview.project}
+        if(call)call.single=null
+      }else if(!call.ids.size){
         const elapsed=time-call.start
         trackPreview(t,preview,call.single,msg,result,elapsed)
         t.toolMs+=elapsed;call=null

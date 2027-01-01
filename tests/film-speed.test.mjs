@@ -190,7 +190,7 @@ test('preview trace separates an unchanged failed retry from a fresh review, wit
   for(const secret of ['private',project,revision])assert(!JSON.stringify(report).includes(secret))
 })
 
-test('overlapping calls and mismatched projects never establish a preview retry',()=>{
+test('overlap, mismatched projects and orphan results break preview retry attribution',()=>{
   const project='film-0123456789ab',rows=[]
   const emit=(type,data={})=>rows.push({type,time:rows.length,data})
   const request=(callId,name,id=project)=>emit('tool/call',{callId,name,arguments:{project:id,times:[1]}})
@@ -217,6 +217,31 @@ test('overlapping calls and mismatched projects never establish a preview retry'
   assert.equal(t.preview.repeatedFailures,0)
   assert.equal(t.pending.kind,'tool')
   assert.equal(t.toolMs,7)
+
+  emit('turn/end')
+  emit('turn/start')
+  emit('command/done',{text:'视频制作 · '+project})
+  const failed=id=>{request(id,'openmontage_preview');finish(id)}
+  const published=key=>({draft:false,published:key.repeat(64)})
+  request('first','openmontage_assemble')
+  finish('first',published('a'))
+  failed('p1')
+  finish('orphan',published('b'))
+  failed('p2')
+  assert.equal(profile(rows)[1].preview.repeatedFailures,0)
+  request('pending','openmontage_assemble')
+  finish('orphan2',published('c'))
+  finish('pending',published('d'))
+  failed('p3')
+  failed('p4')
+  request('fresh','openmontage_assemble')
+  finish('fresh',published('e'))
+  failed('p5')
+  failed('p6')
+  const after=profile(rows)[1]
+  assert.equal(after.toolMs,10)
+  assert.deepEqual(after.preview,
+    {serial:6,failures:6,failedMs:6,linkedFailures:3,repeatedFailures:1,repeatedMs:1})
 })
 
 test('trace separates rough, cut and review, excludes paper titles and missing usage',()=>{
