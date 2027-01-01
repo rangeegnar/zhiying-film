@@ -16,7 +16,10 @@ const engineRoot=process.env.FILM_ENGINE_ROOT
 if(!engineRoot||!isAbsolute(engineRoot))throw new Error('未配置 Film 引擎目录。')
 
 // Only server-generated settings belong here. Keep the brief and attachments in the user message.
-function directorPrompt({id,duration,format,voice,mode}){
+function directorPrompt({id,duration,format,voice,mode,findFigures}){
+  const paper=findFigures===true
+    ? '论文找图已开启。优先使用直接支持论点且清晰的原图表，配合局部放大或动态标注。分镜确认返回 paperSources 时核对候选，不把来源署名算作原图入镜。用户另有要求或改绘更清楚时自行取舍。'
+    : '论文找图已关闭。正常读取 PDF 正文，不另行提取或搜寻论文配图。单独上传的图片仍可用。'
   const audio=voice
     ? '脚本确认后，先用 openmontage_voice 提交 project 和 segments。'+voiceBatchRule+'沿用指定音色，核对 slotCheck.pending 和 conflicts。按全片 timing.cues 的 minSlotMs 逐段留足时间，时段不得重叠或超过目标片长；剩余时间用于停顿。超长时保留事实，自主修订脚本或时码，用 openmontage_patch 提交 revision、改动和新 review 重新确认脚本。确认后复核全部段落，原文未变自动复用。勿裁切；遇到 blocked 保留成功片段并说明阻塞，不循环重试。'
     : '本次不配音，不调用语音服务。让画面和短字幕独立讲清内容，给观众留足阅读时间。'
@@ -33,8 +36,8 @@ DSH 的 approval policy（ask / never）只管工具权限，既不是制片授�
 目标是提交后 8 分钟内可看、20 分钟内完成精修、审片及交付。超时继续，质量优先。不能以减少镜头、弱化证据、绕过审批或降画质换速度。已提供的信息直接用，避免前期探索。已有初稿则只修改对应镜头。
 
 导演判断
-先确定观众看完应理解什么，围绕这一点取舍素材。开场用具体问题、现象或结果吸引注意；每个镜头推进一个意思，结尾用画面回应开场。技术内容优先演示过程、对比和因果，不逐页搬运文档。保留关键数字、单位和限定条件，核对原图，不编造数据。
-论文讲解默认优先使用直接支持论点且清晰的原图表，配合局部放大或动态标注。分镜确认返回 paperSources 时核对候选，不把来源署名算作原图入镜。用户另有要求或改绘更清楚时自行取舍。柱长等表示数值时应与数据比例一致，终审对照来源核查。
+先确定观众看完应理解什么，围绕这一点取舍素材。开场用具体问题、现象或结果吸引注意；每个镜头推进一个意思，结尾用画面回应开场。技术内容优先演示过程、对比和因果，不逐页搬运文档。保留关键数字、单位和限定条件，核对原文，不编造数据。
+${paper}柱长等表示数值时应与数据比例一致，终审对照来源核查。
 遵守指定主题和配色；自动模式按题材自由设计，不套固定模板。让同一对象在镜头间保持辨识度，用运动解释变化，用停顿突出重点。检查字幕、标注和主体是否互相遮挡。
 
 执行
@@ -42,7 +45,7 @@ DSH 的 approval policy（ask / never）只管工具权限，既不是制片授�
 2. 优先使用 first_stage 和 checkpoint.next_stage。guide_loaded 表示本轮已完整读取 skill，沿用其全部要求。正文尚未取得或上下文丢失时调用 openmontage_stage(stage,guide=true) 补读。合并读取尚未掌握的必读材料，按需核实事实。已有材料不要重复检索，不遍历别的项目，不预读后期合成文档。桌面环境仅接通配置的模型网关，没有公网 DNS；不要 web_fetch、爬站或用 Bash 试连。优先使用用户提供的材料、可复核的演算和本地可信资料，不能把未访问的链接写成已核验的证据。缺少必要依据应明确提示，不得编造。不要搜索工具实现或扫描仓库。
 3. 每阶段按指南完成创作及自审，用精简中文填全规定字段，避免把长段落在各字段重复。先逐项核对 required_fields（[] 表示每个元素都必须具备），按 save_order 先保存辅助产物（提案先单独保存创作 decision_log，不重复写授权；proposal_packet.approval 一律只传 status=pending），主产物用 openmontage_save(project,artifact,data,review) 同步校验、保存、记录检查点。review 给出用户可读的实际成果和审查结论，不传 manual。不要用 Python 拼 JSON 或重复查询 schema。saved=false 时按 revision 用 openmontage_patch 只修出错字段。检查点单独失败只用 openmontage_checkpoint 补检查点。
 4. ${audio}
-5. script 和 scene_plan 均确认且允许预演后，沿用已核验的配音（仅启用时），用 openmontage_draft 首次提交所有镜头。运动检查返回 retryRevision 时，优先传该版本和需改镜头的完整 shots，省略 symbols，不重写其他镜头。可自由混用原创矢量、图形运动、短标注和已核对的论文图；无需为复用率牺牲表达。shot.figure 只填候选 ID，可选 figureBox；其上 layers 用画幅绝对坐标。无图时用 symbols、use 或 path 绘制有意义的动态画面，不能只做文字卡。底部留 15% 给自动字幕，不重发脚本和时码。若不适合快速预演，用原定引擎先出可看版本。初稿技术检查通过即展示并说明是初稿。
+5. script 和 scene_plan 均确认且允许预演后，沿用已核验的配音（仅启用时），用 openmontage_draft 首次提交所有镜头。运动检查返回 retryRevision 时，优先传该版本和需改镜头的完整 shots，省略 symbols，不重写其他镜头。${findFigures===true?'可自由混用原创矢量、图形运动、短标注和已核对的论文图；无需为复用率牺牲表达。shot.figure 只填候选 ID，可选 figureBox；其上 layers 用画幅绝对坐标。无图时':''}用 symbols、use 或 path 绘制有意义的动态画面，不能只做文字卡。底部留 15% 给自动字幕，不重发脚本和时码。若不适合快速预演，用原定引擎先出可看版本。初稿技术检查通过即展示并说明是初稿。
 6. 保留初稿，按原定运行时精修。使用 HyperFrames 时仅首次 openmontage_assemble 可传 fromRough=初稿实际文件名，保留时轴、字幕和音轨。按已确认分镜的顺序从 1 编号：不传则复用；detailN 叠加 SVG；rebuildN 重构该镜全部画面（含背景的 SVG 内部片段，不含旧图层）。二者互斥，可全部重构。长编排按镜分批，draft=true 暂存，续编只传上次返回的 revision 和变动块，最后一批省略 draft。look 为 CSS，motion 用全局 tl 添加 GSAP 动画（#s1 为首镜）。不适合继承时直接自由分块编排。figureIds 可引入新图，按 ID.png 引用。重视主体细节、层次与衔接，不能仅换色。改动已确认内容须先走修订确认。
 7. HyperFrames 编排完成后用 openmontage_preview 一次做 lint、validate 和多时点抽帧。同轮读齐拼图，核对所有告警、字幕、遮挡、运动与转场，局部问题看项目内对应原帧。跨工具要读的证据保存在项目 artifacts/ 内，不放 /tmp。只复查改动段和相邻转场，公共样式或全局时间轴有变化需全片复查。预览通过后用 openmontage_render；其他引擎输出到项目 renders/ 后用 openmontage_review。核对时长、尺寸、帧率和音轨，查看成片抽帧；需要额外细看时用 openmontage_review 的 focus 一次传入关键秒数，不手写多轮抽帧命令。检查黑帧、裁切、文字可读性和转场。发现问题先修相关镜头，再复核，不重做无关阶段。
 
@@ -67,6 +70,7 @@ export function apply(ctx){
       if(!cfg)throw new Error('请用 /film 开始新任务。')
       if(args?.project && args.project!==cfg.id)throw new Error('当前制作项目是 '+cfg.id+'，不可跨项目写入。')
       const params={...args,project:cfg.id}
+      if(op==='prepare')params.findFigures=cfg.findFigures===true
       if(op!=='prepare'&&!cfg.prepared)throw Error('请先调用 openmontage_prepare 完成本次制作登记。')
       const planning=['save','patch','checkpoint'].includes(op)
       const final=op==='checkpoint'?args.stage==='compose':planning&&args.artifact==='render_report'&&!!args.review
@@ -133,7 +137,7 @@ export function apply(ctx){
         if(cfg.pipeline&&cfg.pipeline!==result.pipeline)throw Error('本次项目流程不可更改')
         cfg.pipeline=result.pipeline
         if(!cfg.prepared)await initialize(cfg,exec)
-        rememberPaper(cfg,result.paper)
+        if(cfg.findFigures===true)rememberPaper(cfg,result.paper)
         cfg.guideReads=new Map(Object.values(result.directors||{}).map(path=>[join(engineRoot,path),null]))
         result.approval=modeRule(cfg.mode)
         result.projectDir=dir

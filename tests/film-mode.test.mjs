@@ -24,7 +24,7 @@ function sidebar(initial){
     if(condition(node))return node
     for(const child of node.children||[]){const v=find(child,condition);if(v)return v}
   }
-  return {shell,record:surface.ParameterRecord,control:()=>find(surface.Options({shell,directory,draft:shell.state.getSnapshot()}),n=>n.props?.id==='film-mode').props,
+  return {shell,record:surface.ParameterRecord,control:(label='制作模式')=>find(surface.Options({shell,directory,draft:shell.state.getSnapshot()}),n=>n.props?.label===label).props,
     reset:()=>find(surface.Options({shell,directory,draft:shell.state.getSnapshot()}),n=>n.children.includes('恢复默认')).props.onClick()}
 }
 
@@ -38,6 +38,45 @@ test('sidebar: default, mode change, attachment offsets and reset',()=>{
   ui.reset()
   assert.equal(ui.control().value,'全自动制作')
   assert.equal(ui.shell.draftSnapshot.text,'/film QA')
+})
+test('paper search is opt-in per draft, independent of mode, voice, model, attachments and brief',()=>{
+  for(const extra of ['',' · provider/model']){
+    const lead='/film 【视频：60s · 16:9 · 自动主题 · 自动配色 · svc/tts/voice · 推理/low'+extra
+    const ui=sidebar(lead+'】 论文找图')
+    const toggle=()=>ui.control('论文找图')
+    const draft=()=>ui.shell.draftSnapshot
+    draft().quotes=[{offset:draft().text.length-4}]
+    assert.equal(toggle().checked,false)
+    toggle().onChange(true)
+    assert.equal(draft().text,lead+' · 论文找图】 论文找图')
+    ui.control().onChange('人工确认')
+    assert.equal(toggle().checked,true)
+    assert.equal(draft().text,lead+' · 人工确认 · 论文找图】 论文找图')
+    assert.equal(draft().references[0].offset,draft().text.length)
+    assert.equal(draft().quotes[0].offset,draft().text.length-4)
+    toggle().onChange(false)
+    assert.equal(draft().text,lead+' · 人工确认】 论文找图')
+    assert.equal(ui.control().value,'人工确认')
+    toggle().onChange(true)
+    ui.reset()
+    assert.equal(toggle().checked,false)
+    assert.equal(draft().text,'/film 论文找图')
+    assert.equal(draft().quotes[0].offset,6)
+  }
+})
+test('paper option in the submitted record keeps old modes and voice metadata readable',()=>{
+  const ui=sidebar('/film QA')
+  for(const voice of [false,true])for(const setting of ['','开','关']){
+    const info=['60s','16:9','1920×1080','30 fps','自动主题','自动配色',voice?'speaker':'无配音','text','low','1']
+    if(voice)info.push('tts','name','svc')
+    if(setting)info.push('论文找图：'+setting)
+    info.push('人工确认')
+    const rows=ui.record({info}).children[0].children
+    const fields=Object.fromEntries(rows.map(n=>n.children.map(c=>c.children[0])))
+    assert.equal(fields.制作模式,'人工确认')
+    assert.equal(fields.语音模型,voice?'svc · tts · name':'无配音')
+    assert.equal(fields.论文找图,setting||undefined)
+  }
 })
 test('legacy 6/7 field and voice drafts keep their route and effort',()=>{
   for(const extra of ['',' · provider/model']){
