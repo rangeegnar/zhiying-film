@@ -35,6 +35,35 @@ class NativeDesktop(unittest.TestCase):
         self.assertEqual(server.server_address[0], '127.0.0.1')
         return server.server_address[1]
 
+    def test_worker_exit_preserves_startup_error_with_desktop_pipe_open(self):
+        # The crash occurs at interpreter shutdown, not inside supervise().
+        probe = """
+import sys, time
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+import native
+
+def failed_worker():
+    time.sleep(0.15)  # let the desktop watcher block on stdin
+    yield from ()
+
+child = SimpleNamespace(stdout=failed_worker(), poll=lambda: 1)
+native.supervise(child, Path('.'), SimpleNamespace(smoke=False), 12345)
+"""
+        with subprocess.Popen([sys.executable, '-IB', '-u', '-c', probe, str(ROOT/'host')],
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as broker:
+            # communicate() would close stdin, concealing the race.
+            try:
+                status = broker.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                broker.kill()
+                raise
+            error = broker.stderr.read().decode('utf8', 'replace')
+        self.assertIn('Native Host closed before handshake', error)
+        self.assertEqual(status, 1, error)
+        self.assertNotIn('Fatal Python error', error)
+
     def test_only_authenticated_append_and_reuse(self):
         with self.assertRaises(ValueError):
             film_archive.serve_native(self.state, '')

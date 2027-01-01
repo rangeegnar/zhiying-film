@@ -177,7 +177,10 @@ def supervise(child, state, opt, port):
             lines.put(line.decode('utf8','replace').strip())
         lines.put(None)
     def closed():
-        sys.stdin.buffer.read(1)
+        # The desktop can outlive a failed Host. Don't hold a BufferedReader
+        # lock that CPython needs at shutdown while waiting for the pipe.
+        stream = sys.stdin.buffer
+        getattr(stream, 'raw', stream).read(1)
         lines.put(None)
     threading.Thread(target=pump,daemon=True).start()
     if not opt.smoke:threading.Thread(target=closed,daemon=True).start()
