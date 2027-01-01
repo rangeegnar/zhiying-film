@@ -48,6 +48,8 @@ DSH 继续使用受限写入权限。Chrome 的沙箱需要独立初始化：原
 
 Windows 交互安装可选择程序父目录，成功后添加桌面快捷方式；Mac 安装到 `~/Applications`，Linux 安装到 `~/.local/share/zhiying-film/native-提交号` 并写入当前用户的应用菜单。首次仍需联网。卸载时先退出，移走对应程序目录及其快捷方式即可保留个人数据。回退不会迁移配置或成片。
 
+**Mac / Linux 安装中断：** 如果解包或入口校验失败，请换用完整的安装包重试，安装器不会提前占用版本目录。如果已经进入依赖安装或诊断，请恢复网络后运行提示中的 `…/start --setup`（Mac 为 `…/Contents/MacOS/DSH --setup`），也可直接打开该版本的启动入口。它会在原目录完成安装、诊断和 Linux 菜单创建。不要搬动已有运行时；重新运行下载包里的安装脚本不会覆盖或代为执行已存在的目录。
+
 ## 保留的旧启动方式
 
 Windows 用 `.\start.cmd --wsl`，Mac 用 `bash start.sh --docker`，Linux 用 `bash start.sh --bubblewrap`。可分别再加 `--setup` 或 `--doctor`。以下说明只适用于旧运行时。

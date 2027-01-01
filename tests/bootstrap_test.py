@@ -153,34 +153,105 @@ class Installer(unittest.TestCase):
         subprocess.run(['bash', ROOT / 'start.sh', '--help'], check=True)
         self.assertEqual(subprocess.call(['bash', ROOT / 'start.sh', '--invalid']), 2)
 
-    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
-    def test_linux_installer_retries_without_unzip_or_real_setup(self):
+    def linux_installer(self):
         script = self.root/'install.sh'
         template = (ROOT/'tools/native/Install.command').read_text()
         script.write_text(template.replace('BUILD_ID', 'test'))
         with zipfile.ZipFile(self.root/'film.zip','w') as payload:
-            payload.writestr('start.sh', 'echo "$*" >> "$HOME/launches"\n')
-
-        # No system unzip on PATH. A missing extractor must not claim the
-        # install directory and prevent a retry with the same version.
+            payload.writestr('start.sh', '''echo "$*" >> "$HOME/launches"
+if [[ -f "$HOME/offline" ]]; then exit 63; fi
+if [[ $2 == --doctor && -f "$HOME/broken" ]]; then exit 64; fi
+''')
+        # No system unzip on PATH, even if installed on the CI machine.
         commands = self.root/'commands'
         commands.mkdir()
-        for tool in ('dirname','uname','mkdir','chmod'):
+        for tool in ('dirname','uname','mkdir','chmod','cat','mktemp','mv','rm','rmdir'):
             (commands/tool).symlink_to(shutil.which(tool))
         env = dict(HOME=str(self.root), PATH=str(commands))
-        def install():
-            return subprocess.run(['/bin/bash', script, '--setup'], env=env, capture_output=True, text=True)
+        def install(entry=script):
+            return subprocess.run(['/bin/bash', entry, '--setup'], env=env, capture_output=True, text=True, timeout=10)
 
+        self.target = self.root/'.local/share/zhiying-film/native-test'
+        self.menu = self.root/'.local/share/applications/zhiying-film-test.desktop'
+        return install
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
+    def test_linux_installer_retries_without_unzip_or_real_setup(self):
+        install = self.linux_installer()
         first = install()
         self.assertEqual(first.returncode, 1)
         self.assertIn('Install unzip', first.stderr)
         self.assertFalse((self.root/'.local').exists())
-        (commands/'python3').symlink_to(sys.executable)
+        (self.root/'commands/python3').symlink_to(sys.executable)
         retry = install()
         self.assertEqual(retry.returncode, 0, retry.stderr)
         self.assertEqual((self.root/'launches').read_text().splitlines(), ['--native --setup','--native --doctor'])
-        menu = self.root/'.local/share/applications/zhiying-film-test.desktop'
-        self.assertIn('/native-test/start"', menu.read_text())
+        self.assertIn('/native-test/start"', self.menu.read_text())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
+    def test_truncated_or_incomplete_zip_does_not_reserve_final_destination(self):
+        install = self.linux_installer()
+        (self.root/'commands/python3').symlink_to(sys.executable)
+        archive = self.root/'film.zip'
+        payload = archive.read_bytes()
+        archive.write_bytes(payload[:30])
+        for failure in ('truncated','missing launcher'):
+            if failure == 'missing launcher':
+                with zipfile.ZipFile(archive, 'w') as z:
+                    z.writestr('notes.txt', 'not a release')
+            self.assertNotEqual(install().returncode, 0)
+            self.assertFalse(self.target.exists())
+            self.assertFalse(self.menu.exists())
+            self.assertEqual(list(self.target.parent.iterdir()), [])
+        archive.write_bytes(payload)
+        self.assertEqual(install().returncode, 0)
+        self.assertTrue(self.menu.is_file())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
+    def test_recovery_finishes_diagnostics_and_menu_in_place(self):
+        install = self.linux_installer()
+        (self.root/'commands/python3').symlink_to(sys.executable)
+        offline, broken = self.root/'offline', self.root/'broken'
+        offline.touch()
+        self.assertEqual(install().returncode, 63)
+        self.assertFalse(self.menu.exists())
+        self.assertIn('--setup', install().stderr)
+        launch = self.target/'start'
+        cache = self.target/'film/cache'
+        cache.mkdir()
+        identity = cache.stat().st_ino
+        offline.unlink()
+        broken.touch()
+        self.assertEqual(install(launch).returncode, 64)
+        self.assertFalse(self.menu.exists())
+        broken.unlink()
+        self.assertEqual(install(launch).returncode, 0)
+        self.assertEqual(cache.stat().st_ino, identity)
+        self.assertIn('/native-test/start"', self.menu.read_text())
+        self.assertEqual((self.root/'launches').read_text().splitlines(), [
+            '--native --setup','--native --setup','--native --doctor','--native --setup','--native --doctor'])
+        self.assertFalse((self.target/'film/.install-pending').exists())
+        self.assertNotEqual(install().returncode, 0)
+        self.assertTrue(self.menu.is_file())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux online installer')
+    def test_existing_install_and_link_are_never_run_or_replaced(self):
+        install = self.linux_installer()
+        (self.root/'commands/python3').symlink_to(sys.executable)
+        self.target.mkdir(parents=True)
+        launch = self.target/'start'
+        launch.write_text('#!/bin/bash\necho unsafe > "$HOME/launches"\n')
+        launch.chmod(0o755)
+        original = launch.read_bytes()
+        self.assertNotEqual(install().returncode, 0)
+        other = self.target.with_name('old')
+        self.target.rename(other)
+        self.target.symlink_to(other)
+        self.assertNotEqual(install().returncode, 0)
+        self.assertTrue(self.target.is_symlink())
+        self.assertEqual(launch.read_bytes(), original)
+        self.assertEqual(list(other.iterdir()), [other/'start'])
+        self.assertFalse((self.root/'launches').exists())
 
     @unittest.skipIf(sys.platform == 'win32', 'POSIX launcher contract')
     def test_posix_mode_selection_before_any_install(self):
