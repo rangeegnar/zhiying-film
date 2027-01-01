@@ -140,6 +140,110 @@ test('Film counts retries, spill files and failed checkpoint writes without leak
   assert(!JSON.stringify(x).includes('private'))
 })
 
+test('preview trace separates an unchanged failed retry from a fresh review, without exposing content',()=>{
+  const project='film-0123456789ab',revision='a'.repeat(64)
+  const rows=[],emit=(type,time,data={})=>rows.push({type,time,data})
+  let time=0
+  const start=()=>{
+    emit('turn/start',time++)
+    emit('command/done',time++,{text:'视频制作 · '+project+' ｜ private'})
+  }
+  function call(name,args,body,error=false,delay=10){
+    const callId='private'+time
+    emit('tool/call',time,{callId,name,arguments:args})
+    emit('tool/result',time+=delay,{message:{toolCallId:callId,isError:error,
+      content:[{type:'text',text:typeof body==='string'?body:JSON.stringify(body)}]}})
+  }
+  const publish=(published=revision,draft=false)=>call('openmontage_assemble',{project,blocks:['private']},{draft,published})
+  const preview=(times=[1,2],message='private error',delay=10,duration=30)=>call('openmontage_preview',
+    JSON.stringify({project,times,duration}),message,!!message,delay)
+  start()
+  publish()
+  preview()
+  call('read_image',{},'private')
+  preview([1,2],'private error',45)
+  emit('turn/end',time++)
+  assert.deepEqual(profile(rows)[0].preview,
+    {serial:2,failures:2,failedMs:55,linkedFailures:2,repeatedFailures:1,repeatedMs:45})
+
+  start()
+  preview()
+  preview()
+  publish()
+  preview()
+  publish('b'.repeat(64))
+  preview()
+  preview([1,2],'private error',10,60)
+  preview([2])
+  preview([2],'another private error')
+  preview([2],'')
+  preview([2],'another private error')
+  call('edit',{},'private')
+  preview([2],'another private error')
+  publish(revision,true)
+  preview()
+  preview()
+  emit('turn/end',time++)
+  const report=profile(rows)
+  assert.deepEqual(report[1].preview,
+    {serial:12,failures:11,failedMs:110,linkedFailures:6,repeatedFailures:0,repeatedMs:0})
+  for(const secret of ['private',project,revision])assert(!JSON.stringify(report).includes(secret))
+})
+
+test('overlap, mismatched projects and orphan results break preview retry attribution',()=>{
+  const project='film-0123456789ab',rows=[]
+  const emit=(type,data={})=>rows.push({type,time:rows.length,data})
+  const request=(callId,name,id=project)=>emit('tool/call',{callId,name,arguments:{project:id,times:[1]}})
+  const finish=(toolCallId,body)=>emit('tool/result',{message:{toolCallId,isError:!body,
+    content:[{type:'text',text:body?JSON.stringify(body):'same failure'}]}})
+  emit('turn/start')
+  emit('command/done',{text:'视频制作 · '+project})
+  request('a','openmontage_assemble')
+  finish('a',{draft:false,published:'a'.repeat(64)})
+  request('b','openmontage_preview')
+  finish('b')
+  request('c','openmontage_preview')
+  request('d','edit')
+  finish('d',{})
+  finish('c')
+  request('e','openmontage_preview')
+  finish('e')
+  request('f','openmontage_preview','film-ffffffffffff')
+  finish('f')
+  request('g','openmontage_preview')
+  const [t]=profile(rows,20)
+  assert.equal(t.preview.serial,2)
+  assert.equal(t.preview.linkedFailures,1)
+  assert.equal(t.preview.repeatedFailures,0)
+  assert.equal(t.pending.kind,'tool')
+  assert.equal(t.toolMs,7)
+
+  emit('turn/end')
+  emit('turn/start')
+  emit('command/done',{text:'视频制作 · '+project})
+  const failed=id=>{request(id,'openmontage_preview');finish(id)}
+  const published=key=>({draft:false,published:key.repeat(64)})
+  request('first','openmontage_assemble')
+  finish('first',published('a'))
+  failed('p1')
+  finish('orphan',published('b'))
+  failed('p2')
+  assert.equal(profile(rows)[1].preview.repeatedFailures,0)
+  request('pending','openmontage_assemble')
+  finish('orphan2',published('c'))
+  finish('pending',published('d'))
+  failed('p3')
+  failed('p4')
+  request('fresh','openmontage_assemble')
+  finish('fresh',published('e'))
+  failed('p5')
+  failed('p6')
+  const after=profile(rows)[1]
+  assert.equal(after.toolMs,10)
+  assert.deepEqual(after.preview,
+    {serial:6,failures:6,failedMs:6,linkedFailures:3,repeatedFailures:1,repeatedMs:1})
+})
+
 test('trace separates rough, cut and review, excludes paper titles and missing usage',()=>{
   const rows=[]
   function push(type,time,data={}){rows.push({type,time,data})}
