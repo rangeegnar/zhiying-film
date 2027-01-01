@@ -135,6 +135,30 @@ class Draft(unittest.TestCase):
         with self.assertRaises(ValueError):
             draft.instructions(sections,scenes,a)
 
+    def test_motion_retry_checks_the_approved_board_again_before_encoding(self):
+        import os, tempfile
+        from unittest.mock import patch
+        from film_refine import fingerprint
+        sections,scenes,args=design()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,FILM_ENGINE_ROOT=tmp):
+            import workflow
+            p=Path(tmp).resolve()/'projects/demo'
+            with patch.object(workflow,'BASE',p.parent), patch.object(workflow,'run') as run, \
+                    patch.object(draft,'approved',return_value=(sections,scenes)) as approved:
+                args['shots'][0]['layers'][0]['move']=[10]*4
+                with self.assertRaises(draft.MissingMotion) as error:
+                    workflow.draft(args,p)
+                args['motionApproval']=error.exception.motion_approval
+                self.assertEqual(args['motionApproval'],fingerprint(sections,scenes))
+                sections[0]['text']='changed'
+                with self.assertRaisesRegex(ValueError,'脚本或分镜已变化'):
+                    workflow.draft(args,p)
+                approved.side_effect=ValueError('未确认')
+                with self.assertRaisesRegex(ValueError,'未确认'):
+                    workflow.draft(args,p)
+                self.assertEqual(approved.call_count,3)
+                run.assert_not_called()
+
     def test_all_motion_violations_are_reported_together_in_timeline_order(self):
         sections,_,args=design()
         base=args['shots'][0]

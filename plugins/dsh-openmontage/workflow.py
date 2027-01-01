@@ -375,16 +375,23 @@ def preserve(args,p,v,kind='cut',*,temporary=False):
 
 def draft(args,p):
     import film_draft
+    from film_refine import fingerprint, save_motion
     sections,scenes=film_draft.approved(p)
+    if 'motionApproval' in args:
+        require(args['motionApproval']==fingerprint(sections,scenes),
+                '已确认的脚本或分镜已变化，请不传 retryRevision 重新提交全片')
     tmp=local(p/'renders'/('draft-'+uuid.uuid4().hex+'.mp4'),BASE)
     try:
         figures = film_draft.produce(p,sections,scenes,args,BIN/'ffmpeg',run,tmp)
+    except film_draft.MissingMotion as exc:
+        # No encoder or archive has run. Only the Film turn owns the visual data.
+        exc.motion_approval=fingerprint(sections,scenes)
+        raise
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
     result=preserve(args,p,tmp,'rough',temporary=True)
     if result['rough']:
-        from film_refine import save_motion
         path=save_motion(p,result['name'],sections,scenes,args,figures)
         result.update(source=rel(path),fromRough=result['name'])
     return dict(result,next_step='初稿已归档。核对抽帧后继续精修。可用 fromRough 逐镜复用、增强或重构，也可自由编排。')
@@ -451,5 +458,8 @@ if __name__=='__main__':
     try:
         print(json.dumps(main(sys.argv[1],json.load(sys.stdin)),ensure_ascii=False,allow_nan=False))
     except Exception as exc:
-        print(json.dumps({'error':str(exc)[:1100]},ensure_ascii=False))
+        failure={'error':str(exc)[:1100]}
+        if hasattr(exc,'motion_approval'):
+            failure['motionApproval']=exc.motion_approval
+        print(json.dumps(failure,ensure_ascii=False))
         sys.exit(1)
