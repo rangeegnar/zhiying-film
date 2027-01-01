@@ -134,8 +134,17 @@ class Renderer:
             except subprocess.TimeoutExpired:
                 writer.write(line({'error':'HyperFrames timed out'}))
                 return
-            text=lambda data:data.decode('utf8','replace').replace(str(root),'[stage]')[-950:]
-            writer.write(line(dict(ok=proc.returncode==0,out=text(proc.stdout),err=text(proc.stderr))))
+            text=lambda data:data.decode('utf8','replace').replace(str(root),'[stage]')
+            if action=='validate' and proc.returncode:
+                # Keep both ends of the report before applying the bridge's
+                # line limit; stderr alone may be just a deprecation warning.
+                report,err=text(proc.stdout).strip(),text(proc.stderr).strip()
+                if len(report)>630 and len(report)+len(err)>=950:
+                    report=report[:420]+'\n…\n'+report[-207:]
+                detail=(report+'\n'+err[-(949-len(report)):]).strip()
+                writer.write(line(dict(error='validate failed: '+(detail or 'exit '+str(proc.returncode)))))
+                return
+            writer.write(line(dict(ok=proc.returncode==0,out=text(proc.stdout)[-950:],err=text(proc.stderr)[-950:])))
             if proc.returncode:return
             if action=='render':send(writer,out/'movie.mp4','movie.mp4')
             if action=='snapshot':
