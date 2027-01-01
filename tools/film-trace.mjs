@@ -1,14 +1,53 @@
 /** Read a single exported or on-disk session. No prompts, paths or tool args in output. */
 import fs from 'node:fs'
+import {createHash} from 'node:crypto'
 import {zstdDecompressSync} from 'node:zlib'
 import {pathToFileURL} from 'node:url'
+
+// Compare only consecutive, serial previews after a confirmed publication.
+// Never report arguments, error text, hashes or IDs. This is a retry signal,
+// not proof that a preview was unnecessary or a safe cache key.
+function trackPreview(turn,state,tool,msg,result,ms){
+  if(!state||tool?.name==='read'||tool?.name==='read_image')return
+  const previous=state.last
+  state.last=null
+  if(!tool||!Number.isSafeInteger(ms)||ms<0||
+     !['openmontage_preview','openmontage_assemble'].includes(tool.name)){
+    state.published=false
+    return
+  }
+  let args=tool.arguments
+  if(typeof args==='string')try{args=JSON.parse(args)}catch{args=null}
+  if(args?.project!==state.project){state.published=false;return}
+  if(tool.name==='openmontage_assemble'){
+    state.published=!msg.isError&&!result?.conflict&&result?.draft===false&&
+      typeof result.published==='string'&&/^[0-9a-f]{64}$/.test(result.published)
+    return
+  }
+  const stats=turn.preview??={serial:0,failures:0,failedMs:0,linkedFailures:0,repeatedFailures:0,repeatedMs:0}
+  stats.serial++
+  if(msg.isError!==true)return
+  stats.failures++
+  stats.failedMs+=ms
+  const {times,duration}=args,block=msg.content?.length===1&&msg.content[0]
+  if(!state.published||!Array.isArray(times)||!times.length||times.length>24||!times.every(Number.isFinite)||
+     (duration!==undefined&&!Number.isFinite(duration))||
+     block?.type!=='text'||typeof block.text!=='string'||!block.text.trim())return
+  stats.linkedFailures++
+  state.last=createHash('sha256').update(JSON.stringify([duration,times])).update(block.text).digest('hex')
+  if(state.last===previous){stats.repeatedFailures++;stats.repeatedMs+=ms}
+}
+
 export function profile(rows,now=Date.now()){
   const turns=[]
-  let t,step,call
+  let t,step,call,preview
   for(const {type,time,data:d={}} of rows){
-    if(type==='turn/start'){t={start:time,steps:0,modelMs:0,toolMs:0,errors:0,validation:0,retries:0,limited:0,transport:0,spills:0,stageErrors:0,tools:{},slow:[],patchesSaved:0};step=call=null}
+    if(type==='turn/start'){t={start:time,steps:0,modelMs:0,toolMs:0,errors:0,validation:0,retries:0,limited:0,transport:0,spills:0,stageErrors:0,tools:{},slow:[],patchesSaved:0};step=call=preview=null}
     if(!t)continue
-    if(type==='command/done'&&/^视频制作 · film-[0-9a-f]{12}/.test(d.text||''))turns.push(t)
+    if(type==='command/done'){
+      const film=/^视频制作 · (film-[0-9a-f]{12})/.exec(d.text||'')
+      if(film){turns.push(t);preview={project:film[1]}}
+    }
     if(type==='llm/retry'){
       t.retries++
       if(d.failure?.status===429)t.limited++
@@ -33,7 +72,8 @@ export function profile(rows,now=Date.now()){
     }
     if(type==='tool/call'){
       // Count time with any tool pending once, even if tools overlap.
-      call??={start:time,ids:new Set()}
+      if(call)call.single=null
+      else call={start:time,ids:new Set(),single:typeof d.callId==='string'&&d.callId?d:null}
       call.ids.add(d.callId)
       if(d.name==='openmontage_patch')(call.patches??=new Set()).add(d.callId)
       const name=/^(openmontage_(?:prepare|stage|save|patch|checkpoint|assemble|draft|preview|review|render|voice)|bash|write|edit|read|read_image|web_fetch)$/.test(d.name)?d.name:'other'
@@ -70,7 +110,11 @@ export function profile(rows,now=Date.now()){
       if(failedStage)t.stageErrors++
       if(validation)t.validation++
       if(validation||failedStage||msg.isError||text.includes('Traceback (most recent call last):'))t.errors++
-      if(call?.ids.delete(msg.toolCallId)&&!call.ids.size){t.toolMs+=time-call.start;call=null}
+      if(call?.ids.delete(msg.toolCallId)&&!call.ids.size){
+        const elapsed=time-call.start
+        trackPreview(t,preview,call.single,msg,result,elapsed)
+        t.toolMs+=elapsed;call=null
+      }
     }
     if(type==='turn/end'){t.elapsedMs=time-t.start;t=null}
   }
