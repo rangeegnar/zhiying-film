@@ -285,6 +285,30 @@ class Paper(unittest.TestCase):
             self.assertFalse(json.loads(state.read_bytes()).get('figureHashes'))
             self.assertEqual(workflow.composition(self.p),dest)
 
+    def test_deferred_rebuild_releases_only_the_last_paper_reference(self):
+        import film_refine
+        from film_assemble import assemble
+        sections,scenes,args = self.mixed()
+        import workflow
+        images = film_figures.selected(self.p,args['shots'])
+        a,b = images
+        hashes = {k:v[0]['sha256'] for k,v in images.items()}
+        data = film_refine.save_motion(self.p,'rough-v1.mp4',sections,scenes,args,hashes)
+        req = dict(fromRough='rough-v1.mp4',blocks=[dict(id='look',source='.clip{}')],draft=True)
+        dest = self.p/'hyperframes'
+        state = self.p/'.film-drafts/assembly.json'
+        with patch.object(workflow,'BASE',self.p.parent):
+            first = film_refine.install(self.p,req,json.loads(data.read_bytes()),sections,scenes,
+                                        Path(shutil.which('hyperframes')).parent)
+            one = assemble(self.p,dict(revision=first['revision'],blocks=[dict(id='rebuild1',source='<g/>')]))
+            self.assertEqual(json.loads(state.read_bytes())['figureHashes'],hashes)
+            self.assertEqual((dest/'index.html').read_text().count(a+'.png'),1)
+            assemble(self.p,dict(revision=one['revision'],blocks=[dict(id='rebuild3',source='<g/>')]))
+            self.assertEqual(json.loads(state.read_bytes())['figureHashes'],{b:hashes[b]})
+            self.assertNotIn(a+'.png',(dest/'index.html').read_text())
+            self.assertEqual((dest/(a+'.png')).read_bytes(),images[a][1])
+            self.assertEqual(workflow.composition(self.p),dest)
+
     def test_old_assembly_uses_the_index_not_the_current_copy_as_its_baseline(self):
         from film_assemble import assemble
         _,_,args = self.mixed()
