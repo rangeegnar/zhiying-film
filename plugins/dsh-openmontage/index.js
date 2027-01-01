@@ -40,8 +40,8 @@ const defs = [
       id:{type:'string',required:true},text:{type:'string',required:true},retake:{type:'boolean',description:'主动要求重录时才用 true'}
     }}}
   }],
-  ['openmontage_assemble','按块原样拼接自创 HyperFrames 源码，不套模板、不执行。首次按 blocks 顺序，后续传 revision 和变动块；draft=true 暂存，最后发布到 hyperframes/index.html。',{
-    project,fromRough:{type:'string',description:'首次可传实际 rough-vN.mp4。第 N 镜默认复用，detailN 增强或 rebuildN 整镜重构（含背景的 SVG 内部片段），二选一；可全部重构。另可传 look(CSS)、motion(GSAP)。'},
+  ['openmontage_assemble','按块原样拼接自创 HyperFrames 源码，不套模板、不执行。首次自由编排按 blocks 顺序。大段精修可逐镜 draft=true 暂存，每批用上次返回的 revision 和变动块，不再传 fromRough；最后一批省略 draft，生成 hyperframes/index.html。',{
+    project,fromRough:{type:'string',description:'仅首次可传实际 rough-vN.mp4。第 N 镜默认复用，detailN 增强或 rebuildN 整镜重构（含背景的 SVG 内部片段），二选一；未改动的镜头可留待后续批次重构。另可传 look(CSS)、motion(GSAP)。'},
     figureIds:{type:'array',items:{type:'string'},description:'可选。将索引里的论文图按 ID 引入自由编排或精修，使用相对文件名 ID.png。自动复用的图无需重复传。'},
     revision:{type:'string'},draft:{type:'boolean'},order:{type:'array',items:{type:'string'},description:'仅改顺序时传全部块名'},
     blocks:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
