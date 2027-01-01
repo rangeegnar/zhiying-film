@@ -14,7 +14,7 @@ def fingerprint(sections, scenes):
     return hashlib.sha256(json.dumps([sections,scenes], sort_keys=True).encode()).hexdigest()
 
 
-def build(sections, scenes, args, *, figures=None, rebuild=frozenset()):
+def build(sections, scenes, args, *, figures=None, rebuild=frozenset(), frames=None):
     """Every part derives from the approved script or actual motion data."""
     w,h = SIZES[args['format']]
     art,clips = instructions(sections, scenes, args)
@@ -44,6 +44,9 @@ text-align:center;font-size:{54 if w>1200 else 42}px;font-weight:600;z-index:20}
             out[f'rebuild{i}'] = ''
             out[f'end{i}'] = '</svg>\n'
             continue
+        if frames is not None:
+            # Only this generated opening tag survives a later whole-shot rebuild.
+            frames[f'scene{i}'] = len(frame)+1
         content = [frame, f'<rect width="{w}" height="{h}" fill="{shot["background"]}"/>']
         if 'figure' in shot:
             key = shot['figure']
@@ -132,7 +135,7 @@ def seed(project, request):
     # A seed must never reset a user's edited index or new block revisions.
     dest=checked(project/'hyperframes')
     need(not read(project/'.film-drafts/assembly.json') and not checked(dest/'index.html').exists(),
-         '已有编排。保留现有内容，用 revision 只提交变动块')
+         '已有编排。保留现有内容，省略 fromRough，沿用上次返回的 revision 只提交变动块')
     name=request['fromRough']
     need(re.fullmatch(r'rough-v[1-9][0-9]*\.mp4',name) and
          checked(LIBRARY/project.name/name).is_file(),'需要现有初稿文件名')
@@ -155,7 +158,8 @@ def install(project,request,args,sections,scenes,bin_dir):
     figures = selected(project, (s for s in args['shots'] if s['id'] in keep))
     for key,(entry,_,_) in figures.items():
         need(args.get('figureHashes',{}).get(key)==entry['sha256'], '初稿引用的论文图已变化')
-    parts,clips=build(sections,scenes,args,figures=figures,rebuild=rebuild)
+    frames={}
+    parts,clips=build(sections,scenes,args,figures=figures,rebuild=rebuild,frames=frames)
     changed={}
     for block in request['blocks']:
         key=block['id']
@@ -187,5 +191,6 @@ def install(project,request,args,sections,scenes,bin_dir):
         copy_once(source,dest/source.name)
     result=assemble(project,dict(blocks=[changed.get(k,dict(id=k,source=v)) for k,v in parts.items()],
                                  figureIds=request.get('figureIds',[]),draft=request.get('draft') is True),
-                    inherited=figures)
-    return dict(result,base=name,editable=list(parts),changed=sorted(changed),rebuilt=sorted(rebuild))
+                    inherited=figures,rough_frames=frames)
+    return dict(result,base=name,editable=list(parts),changed=sorted(changed),rebuilt=sorted(rebuild),
+                next_step='续编不再传 fromRough。只传当前 revision 和变动块；可逐镜用 draft=true 暂存，最后一批去掉 draft。')
