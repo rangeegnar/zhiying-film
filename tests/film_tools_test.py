@@ -259,6 +259,44 @@ class Assembly(unittest.TestCase):
                 assemble(p, dict(blocks=[head], revision=updated['revision']))
             self.assertEqual(dest.read_text(), 'manual')
 
+    def test_interrupted_publish_retains_all_blocks_but_never_authorizes_old_html(self):
+        from film_assemble import assemble, pending, write
+        for first in (True, False):
+            for after in (True, False):
+                with self.subTest(first=first, after=after), tempfile.TemporaryDirectory() as d:
+                    p = Path(d).resolve()
+                    index, state = p/'hyperframes/index.html', p/'.film-drafts/assembly.json'
+                    rev = None if first else assemble(p, dict(blocks=[dict(id='a',source='old')]))['revision']
+                    stage = assemble(p, dict(revision=rev, draft=True, blocks=[dict(id='a',source='new')]))
+
+                    def interrupt(path, data):
+                        if path != index or after:
+                            write(path, data)
+                        if path == index:
+                            raise SystemExit
+
+                    edit = dict(revision=stage['revision'], blocks=[dict(id='b',source='{{0}}',rows=[['!']])])
+                    with patch('film_assemble.write', interrupt), self.assertRaises(SystemExit):
+                        assemble(p, edit)
+                    self.assertTrue(pending(p, verify=True))
+                    self.assertEqual(index.read_bytes() if index.exists() else None,
+                                     b'new!' if after else (None if first else b'old'))
+                    saved = state.read_bytes()
+                    conflict = assemble(p, edit)
+                    self.assertTrue(conflict['conflict'])
+                    self.assertEqual(state.read_bytes(), saved)
+                    # A checked revision is enough: no need to regenerate any blocks.
+                    finish = dict(revision=conflict['revision'], blocks=[])
+                    if after:
+                        index.write_bytes(b'manual')
+                        with self.assertRaises(ValueError):
+                            assemble(p, finish)
+                        self.assertEqual((index.read_bytes(), state.read_bytes()), (b'manual', saved))
+                        index.write_bytes(b'new!')
+                    self.assertFalse(assemble(p, finish)['draft'])
+                    self.assertEqual(index.read_bytes(), b'new!')
+                    self.assertFalse(pending(p, verify=True))
+
     def test_invalid_rows_names_order_and_limits(self):
         from film_assemble import assemble, expand
         with tempfile.TemporaryDirectory() as d:
