@@ -53,7 +53,7 @@ const defs = [
     project,stage:{type:'string',required:true},review:{type:'string',required:true,description:'本阶段实际审查摘要'},manual:{type:'boolean',description:'逐项人工确认时设为 true'},
     cost_snapshot:{type:'object',properties:{},additionalProperties:true,description:'只用真实 CostTracker.cost_snapshot()，未知则不传'}
   }],
-  ['openmontage_draft','分镜审批通过后立即一次提交全片镜头，原创图层与已核对的论文图可混用，先做完整 V1 动态预演，保留配音与字幕。读取获批脚本、分镜和已合成的音轨，不重写正文。本工具不是最终合成或终审。',{
+  ['openmontage_draft','分镜审批通过后首次提交全片镜头，原创图层与已核对的论文图可混用，先做完整 V1 动态预演，保留配音与字幕。读取获批脚本、分镜和已合成的音轨，不重写正文。本工具不是最终合成或终审。',{
     project,symbols:{type:'object',properties:{},additionalProperties:true,description:'共享图形字典，例如 {"a":"M0 0 L180 80 0 160 Z"}。与 path 同规则，重复图形仅写一次。'},
     shots:{type:'array',required:true,items:{type:'object',additionalProperties:false,properties:{
       id:{type:'string',required:true,description:'对应 scene_plan 的镜头 id，每镜一项'},
@@ -111,7 +111,11 @@ function run(op,args,signal) {
       if(timeout)return reject(new Error('OpenMontage 超时，已停止。请检查项目文件后再决定是否重试。'))
       try{
         const result=JSON.parse(out)
-        if(code!==0 || result.error)return reject(new Error(result.error||'OpenMontage failed: '+code))
+        if(code!==0 || result.error){
+          const error=new Error(result.error||'OpenMontage failed: '+code)
+          if(op==='draft'&&result.motionApproval)error.motionApproval=result.motionApproval
+          return reject(error)
+        }
         resolve(result)
       }catch{return reject(new Error('OpenMontage worker failed ('+code+'): '+err.slice(-220)))}
     })
